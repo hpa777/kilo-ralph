@@ -2,6 +2,7 @@
   "name": "kilo-ralph",
   "version": "0.2.0",
   "description": "Autonomous GitHub issue loop plugin for Kilo Code",
+  "license": "MIT",
   "type": "module",
   "keywords": [
     "kilo",

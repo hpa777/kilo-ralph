@@ -524,3 +524,7 @@ npm run build
 logger, types), `src/ralph-telegram.mjs` и `src/ralph-telegram.d.mts` (Telegram-уведомления CLI),
 `templates/`, `skills/`, `commands/`, `test/` (включая `test/core/*` без реальных `gh`/`kilo`).
 План развития — в [PLAN.md](./PLAN.md).
+
+## Лицензия
+
+MIT — см. [LICENSE](./LICENSE).
