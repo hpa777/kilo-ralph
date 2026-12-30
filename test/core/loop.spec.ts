@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { createLogger } from "../../src/core/logger"
 import { createRuntime, type RuntimeOptions } from "../../src/core/loop"
 import type { Git } from "../../src/core/git"
@@ -350,6 +350,102 @@ describe("runLoop", () => {
       expect(events).toEqual(["acquire", "release"])
       expect(notifies.map((entry) => entry.event)).toEqual(["error"])
       expect(String(notifies[0].data.reason)).toContain("gh auth login")
+    } finally {
+      temp.cleanup()
+    }
+  })
+
+  it("refuses to start on a dirty working tree when switchBranch is enabled", async () => {
+    const temp = withConfig({
+      active: true,
+      phases: [{ milestone: "MVP" }],
+      prompt: "p",
+    })
+    try {
+      const { lock, events } = makeLockStub()
+      const { store } = makeStateStore(baseState())
+      const { factory } = makeNotifierFactory()
+      const runtime = makeRuntime(temp.dir, {
+        lock,
+        stateStore: store,
+        notifierFactory: factory,
+        git: {
+          ...makeGitStub(),
+          status: async () => "M src/file.ts",
+          isDirty: async () => true,
+        },
+      })
+
+      await expect(runtime.runLoop({ resetProgress: false })).rejects.toThrow(
+        /незакоммиченные изменения/,
+      )
+      expect(events).toEqual(["acquire", "release"])
+    } finally {
+      temp.cleanup()
+    }
+  })
+
+  it("stops after one step with once and starts from an explicit phaseIndex", async () => {
+    const temp = withConfig({
+      active: true,
+      phases: [{ milestone: "A" }, { milestone: "B" }, { milestone: "C" }],
+      prompt: "p",
+    })
+    try {
+      const { lock, events } = makeLockStub()
+      const { store, saved } = makeStateStore(baseState({ phaseIndex: 2, count: 3 }))
+      const { factory } = makeNotifierFactory()
+      const runtime = makeRuntime(temp.dir, {
+        lock,
+        stateStore: store,
+        notifierFactory: factory,
+      })
+
+      await expect(runtime.runLoop({ phaseIndex: 1, once: true })).resolves.toEqual({
+        status: "once",
+      })
+      expect(saved[0].phaseIndex).toBe(1)
+      expect(saved[0].count).toBe(0)
+      expect(saved[saved.length - 1].phaseIndex).toBe(2)
+      expect(events).toEqual(["acquire", "release"])
+    } finally {
+      temp.cleanup()
+    }
+  })
+
+  it("releases the lock when the signal handler fires", async () => {
+    const temp = withConfig({
+      active: true,
+      phases: [{ milestone: "MVP" }],
+      prompt: "p",
+    })
+    try {
+      const { lock, events } = makeLockStub()
+      const { store } = makeStateStore(baseState())
+      const { factory } = makeNotifierFactory()
+      let signalHandler: ((signal: string) => void) | undefined
+      const unregister = vi.fn()
+      const runtime = makeRuntime(temp.dir, {
+        lock,
+        stateStore: store,
+        notifierFactory: factory,
+        registerSignals: (handler) => {
+          signalHandler = handler
+          return unregister
+        },
+        github: makeGitHubStub({
+          listIssues: async () => {
+            signalHandler?.("SIGINT")
+            throw new Error("stopped by signal")
+          },
+        }),
+      })
+
+      await expect(runtime.runLoop({ resetProgress: false })).rejects.toThrow(
+        "stopped by signal",
+      )
+      expect(events).toEqual(["acquire", "release"])
+      expect(unregister).toHaveBeenCalledTimes(1)
     } finally {
       temp.cleanup()
     }

@@ -3,6 +3,7 @@ import { dirname } from "node:path"
 
 export type LockInfo = {
   pid: number
+  hostname?: string
   startedAt?: string
 }
 
@@ -15,6 +16,8 @@ export type Lock = {
 export type LockOptions = {
   file: string
   pid: number
+  hostname?: string
+  ttlMs?: number
   now?: () => Date
   isProcessAlive?: (pid: number) => boolean
 }
@@ -39,19 +42,38 @@ function readLock(file: string): Partial<LockInfo> | null {
   }
 }
 
+function startedAtMs(startedAt: unknown): number | null {
+  if (typeof startedAt !== "string") return null
+  const parsed = Date.parse(startedAt)
+  return Number.isNaN(parsed) ? null : parsed
+}
+
 export function createLock(options: LockOptions): Lock {
   const now = options.now ?? (() => new Date())
   const isProcessAlive = options.isProcessAlive ?? defaultIsProcessAlive
+  const ttlMs = options.ttlMs ?? Number.POSITIVE_INFINITY
+
+  function isStale(lock: Partial<LockInfo>): boolean {
+    if (typeof lock.pid !== "number") return true
+    const started = startedAtMs(lock.startedAt)
+    if (started !== null && Number.isFinite(ttlMs) && now().getTime() - started > ttlMs) {
+      return true
+    }
+    const lockHost = typeof lock.hostname === "string" ? lock.hostname : null
+    const ownHost = options.hostname ?? null
+    const differentHost = lockHost !== null && ownHost !== null && lockHost !== ownHost
+    if (differentHost) return false
+    return !isProcessAlive(lock.pid)
+  }
 
   return {
     acquire(): boolean {
       const lock = readLock(options.file)
-      if (lock && typeof lock.pid === "number" && isProcessAlive(lock.pid)) return false
+      if (lock && !isStale(lock)) return false
       mkdirSync(dirname(options.file), { recursive: true })
-      writeFileSync(
-        options.file,
-        JSON.stringify({ pid: options.pid, startedAt: now().toISOString() }),
-      )
+      const info: LockInfo = { pid: options.pid, startedAt: now().toISOString() }
+      if (options.hostname) info.hostname = options.hostname
+      writeFileSync(options.file, JSON.stringify(info))
       return true
     },
     release(): void {
@@ -69,6 +91,7 @@ export function createLock(options: LockOptions): Lock {
       if (!lock || typeof lock.pid !== "number") return null
       return {
         pid: lock.pid,
+        ...(typeof lock.hostname === "string" ? { hostname: lock.hostname } : {}),
         startedAt: typeof lock.startedAt === "string" ? lock.startedAt : undefined,
       }
     },

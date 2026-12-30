@@ -65,6 +65,7 @@ type HarnessOptions = {
   feedbacks?: Feedback[]
   prState?: string
   closed?: boolean
+  ensureIssueClosed?: GitHub["ensureIssueClosed"]
   runKilo?: Kilo["runKilo"]
 }
 
@@ -109,7 +110,9 @@ function createHarness(options: HarnessOptions = {}) {
       return feedback
     },
     prState: async () => options.prState ?? "OPEN",
-    ensureIssueClosed: async () => options.closed ?? true,
+    ensureIssueClosed:
+      options.ensureIssueClosed ??
+      (async () => options.closed ?? true),
   }
 
   const kilo: Kilo = {
@@ -203,6 +206,23 @@ describe("runStep", () => {
     )
   })
 
+  it("passes runTimeoutMs to the issue kilo run", async () => {
+    const harness = createHarness({
+      issues: [{ number: 5, title: "Add webhooks", url: "https://x/issues/5" }],
+      closed: true,
+    })
+    const config: Config = {
+      active: true,
+      prompt: "do {issue}",
+      milestone: "MVP",
+      runTimeoutMs: 12345,
+    }
+    const state = initial()
+
+    await expect(runStep(harness.services, config, state, {})).resolves.toBe("next")
+    expect(harness.runCalls[0].options).toEqual({ timeoutMs: 12345 })
+  })
+
   it("does not notify when the issue was not closed", async () => {
     const harness = createHarness({
       issues: [{ number: 5, title: "Add webhooks", url: "https://x/issues/5" }],
@@ -220,7 +240,7 @@ describe("runStep", () => {
     expect(state.count).toBe(1)
   })
 
-  it("throws when prompt is missing after saving the iteration", async () => {
+  it("throws when prompt is missing without spending an iteration", async () => {
     const harness = createHarness({
       issues: [{ number: 5, title: "Add webhooks", url: "https://x/issues/5" }],
     })
@@ -229,8 +249,8 @@ describe("runStep", () => {
     await expect(
       runStep(harness.services, { milestone: "MVP" }, state, {}),
     ).rejects.toThrow("prompt не задан в ralph.config.json")
-    expect(state.count).toBe(1)
-    expect(harness.saved).toHaveLength(1)
+    expect(state.count).toBe(0)
+    expect(harness.saved).toHaveLength(0)
     expect(harness.runCalls).toHaveLength(0)
   })
 
@@ -338,7 +358,7 @@ describe("runStep", () => {
     ])
   })
 
-  it("propagates kilo errors without closing the issue", async () => {
+  it("propagates kilo errors without closing the issue or spending an iteration", async () => {
     const harness = createHarness({
       issues: [{ number: 5, title: "Add webhooks", url: "https://x/issues/5" }],
       runKilo: async () => {
@@ -355,8 +375,54 @@ describe("runStep", () => {
     await expect(runStep(harness.services, config, state, {})).rejects.toThrow(
       "kilo run exited with 1",
     )
-    expect(state.count).toBe(1)
-    expect(harness.saved).toHaveLength(1)
+    expect(state.count).toBe(0)
+    expect(harness.saved).toHaveLength(0)
     expect(harness.notifies).toHaveLength(0)
+  })
+
+  it("defers issue closure until the PR is merged with closeMode after-merge", async () => {
+    const issue = { number: 5, title: "Add webhooks", url: "https://x/issues/5" }
+    let issueCalls = 0
+    const closedNumbers: number[] = []
+    const harness = createHarness({
+      issues: [issue],
+      branch: "main",
+      prOpen: { number: 9, url: "https://x/pull/9", state: "OPEN" },
+      feedbacks: [approveFeedback()],
+      prState: "MERGED",
+      ensureIssueClosed: async (target, _phase, close) => {
+        if (target.number !== 5) return false
+        if (!close) return false
+        closedNumbers.push(target.number)
+        return true
+      },
+    })
+    harness.services.github.listIssues = async () => {
+      issueCalls++
+      return issueCalls === 1 ? [issue] : []
+    }
+    const config: Config = {
+      active: true,
+      phases: [{ milestone: "MVP", branch: "feat/mvp", fixEnabled: false, finalizeEnabled: true }],
+      prompt: "do {issue}",
+      closeMode: "after-merge",
+      switchBranch: false,
+    }
+    const state = initial()
+
+    await expect(runStep(harness.services, config, state, {})).resolves.toBe("next")
+    expect(state.count).toBe(1)
+    expect(state.pendingIssues).toEqual([issue])
+    expect(closedNumbers).toEqual([])
+    expect(harness.notifies).toHaveLength(0)
+    expect(harness.logs).toContain(
+      "⏳ Issue #5 будет закрыта после мержа PR (closeMode: after-merge)",
+    )
+
+    await expect(runStep(harness.services, config, state, {})).resolves.toBe("next")
+    expect(closedNumbers).toEqual([5])
+    expect(state.pendingIssues).toBeUndefined()
+    expect(state.phaseIndex).toBe(1)
+    expect(harness.notifies.map((entry) => entry.event)).toEqual(["issue", "phase"])
   })
 })

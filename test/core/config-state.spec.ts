@@ -228,6 +228,22 @@ describe("state store", () => {
     expect(normalizeState({ version: 0, count: 1 }).version).toBe(1)
   })
 
+  it("normalizes optional pendingIssues for closeMode after-merge", () => {
+    const state = normalizeState({
+      version: 1,
+      pendingIssues: [
+        { number: 5, title: "Five", url: "https://x/5" },
+        { number: 5, title: "duplicate", url: "" },
+        { number: "bad" },
+        null,
+      ],
+    })
+    expect(state.pendingIssues).toEqual([
+      { number: 5, title: "Five", url: "https://x/5" },
+    ])
+    expect("pendingIssues" in normalizeState({ version: 1 })).toBe(false)
+  })
+
   it("honors a custom stateDir for state files", () => {
     const dir = tempDir()
     try {
@@ -345,6 +361,25 @@ describe("config cascade and validation", () => {
       'неизвестный ключ конфига: "typoKey"',
       'неизвестный ключ фазы "phases[0].extra"',
     ])
+  })
+
+  it("warns when autoApprove is enabled and validates phase 4 keys", () => {
+    const result = validateConfig({
+      autoApprove: true,
+      closeMode: "after-merge",
+      lockTtlMinutes: 60,
+      runTimeoutMs: 120000,
+    })
+    expect(result.config.closeMode).toBe("after-merge")
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toContain('"autoApprove": true')
+
+    const disabled = validateConfig({ autoApprove: false })
+    expect(disabled.warnings).toEqual([])
+
+    expect(() => validateConfig({ closeMode: "never" })).toThrow(/closeMode/)
+    expect(() => validateConfig({ lockTtlMinutes: 0 })).toThrow(/lockTtlMinutes/)
+    expect(() => validateConfig({ runTimeoutMs: "fast" })).toThrow(/runTimeoutMs/)
   })
 
   it("reports human-readable validation errors", () => {

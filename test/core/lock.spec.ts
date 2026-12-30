@@ -89,6 +89,82 @@ describe("lock", () => {
     }
   })
 
+  it("writes hostname and treats an expired TTL as stale", () => {
+    const temp = tempLock()
+    try {
+      const first = createLock({
+        file: temp.file,
+        pid: 100,
+        hostname: "host-a",
+        ttlMs: 60_000,
+        now: () => new Date("2026-01-02T03:04:05Z"),
+        isProcessAlive: () => true,
+      })
+      expect(first.acquire()).toBe(true)
+      expect(JSON.parse(readFileSync(temp.file, "utf8"))).toMatchObject({
+        pid: 100,
+        hostname: "host-a",
+        startedAt: "2026-01-02T03:04:05.000Z",
+      })
+      expect(first.info()).toMatchObject({ pid: 100, hostname: "host-a" })
+
+      const beforeTtl = createLock({
+        file: temp.file,
+        pid: 200,
+        hostname: "host-a",
+        ttlMs: 60_000,
+        now: () => new Date("2026-01-02T03:04:30Z"),
+        isProcessAlive: () => true,
+      })
+      expect(beforeTtl.acquire()).toBe(false)
+
+      const afterTtl = createLock({
+        file: temp.file,
+        pid: 200,
+        hostname: "host-a",
+        ttlMs: 60_000,
+        now: () => new Date("2026-01-02T03:06:00Z"),
+        isProcessAlive: () => true,
+      })
+      expect(afterTtl.acquire()).toBe(true)
+      expect(afterTtl.info()?.pid).toBe(200)
+    } finally {
+      temp.cleanup()
+    }
+  })
+
+  it("keeps a lock from another hostname until it expires", () => {
+    const temp = tempLock()
+    try {
+      mkdirSync(join(temp.dir, ".agents"), { recursive: true })
+      writeFileSync(
+        temp.file,
+        JSON.stringify({ pid: 100, hostname: "host-a", startedAt: "2026-01-02T03:04:05Z" }),
+      )
+      const alive = createLock({
+        file: temp.file,
+        pid: 200,
+        hostname: "host-b",
+        ttlMs: 60_000,
+        now: () => new Date("2026-01-02T03:04:30Z"),
+        isProcessAlive: () => false,
+      })
+      expect(alive.acquire()).toBe(false)
+
+      const expired = createLock({
+        file: temp.file,
+        pid: 200,
+        hostname: "host-b",
+        ttlMs: 60_000,
+        now: () => new Date("2026-01-02T03:06:00Z"),
+        isProcessAlive: () => false,
+      })
+      expect(expired.acquire()).toBe(true)
+    } finally {
+      temp.cleanup()
+    }
+  })
+
   it("releases only a lock owned by its own pid", () => {
     const temp = tempLock()
     try {

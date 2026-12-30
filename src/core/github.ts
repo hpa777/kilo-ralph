@@ -89,21 +89,26 @@ export function verdictLabel(verdict: Verdict): string {
   return "не определён"
 }
 
+export const DEFAULT_GH_TIMEOUT_MS = 120_000
+
+export type GitHubOptions = {
+  timeoutMs?: number
+}
+
 export function createGitHub(
   directory: string,
   execFile: ExecFile,
   logger: Logger,
+  options: GitHubOptions = {},
 ): GitHub {
   const milestoneCache = new Map<string, MilestoneRef>()
   let repoCache: string | null = null
+  const timeout = options.timeoutMs ?? DEFAULT_GH_TIMEOUT_MS
+  const run = (args: string[]) => execFile("gh", args, { cwd: directory, timeout })
 
   async function currentRepo(): Promise<string> {
     if (repoCache) return repoCache
-    const stdout = await execFile(
-      "gh",
-      ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
-      { cwd: directory },
-    )
+    const stdout = await run(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])
     repoCache = stdout.trim()
     return repoCache
   }
@@ -123,11 +128,7 @@ export function createGitHub(
       if (number) {
         const repo = url ? `${url[1]}/${url[2]}` : await currentRepo()
         const title = (
-          await execFile(
-            "gh",
-            ["api", `repos/${repo}/milestones/${number}`, "--jq", ".title"],
-            { cwd: directory },
-          )
+          await run(["api", `repos/${repo}/milestones/${number}`, "--jq", ".title"])
         ).trim()
         resolved = { filter: number, title }
       } else {
@@ -140,52 +141,46 @@ export function createGitHub(
 
     async listIssues(milestone: string): Promise<Issue[]> {
       if (!milestone) throw new Error("milestone не задан в ralph.config.json")
-      const stdout = await execFile(
-        "gh",
-        [
-          "issue",
-          "list",
-          "--milestone",
-          milestone,
-          "--state",
-          "open",
-          "--json",
-          "number,title,url",
-          "--limit",
-          "1000",
-        ],
-        { cwd: directory },
-      )
+      const stdout = await run([
+        "issue",
+        "list",
+        "--milestone",
+        milestone,
+        "--state",
+        "open",
+        "--json",
+        "number,title,url",
+        "--limit",
+        "1000",
+      ])
       return (JSON.parse(stdout) as Issue[]).sort((a, b) => a.number - b.number)
     },
 
     async findPr(branch: string, state: "open" | "all"): Promise<PrInfo | null> {
-      const stdout = await execFile(
-        "gh",
-        [
-          "pr",
-          "list",
-          "--head",
-          branch,
-          "--state",
-          state,
-          "--json",
-          "number,url,state",
-          "--limit",
-          "10",
-        ],
-        { cwd: directory },
-      )
+      const stdout = await run([
+        "pr",
+        "list",
+        "--head",
+        branch,
+        "--state",
+        state,
+        "--json",
+        "number,url,state",
+        "--limit",
+        "10",
+      ])
       const prs = JSON.parse(stdout) as PrInfo[]
       return prs[0] ?? null
     },
 
     async prFeedback(prNumber: number): Promise<Feedback> {
-      const stdout = await execFile(
-        "gh",
-        ["pr", "view", String(prNumber), "--json", "reviews,comments,headRefOid"],
-        { cwd: directory },
-      )
+      const stdout = await run([
+        "pr",
+        "view",
+        String(prNumber),
+        "--json",
+        "reviews,comments,headRefOid",
+      ])
       const data = JSON.parse(stdout) as {
         reviews?: Array<{
           body?: string | null
@@ -217,20 +212,28 @@ export function createGitHub(
     },
 
     async prState(prNumber: number): Promise<string> {
-      const stdout = await execFile(
-        "gh",
-        ["pr", "view", String(prNumber), "--json", "state", "--jq", ".state"],
-        { cwd: directory },
-      )
+      const stdout = await run([
+        "pr",
+        "view",
+        String(prNumber),
+        "--json",
+        "state",
+        "--jq",
+        ".state",
+      ])
       return stdout.trim().toUpperCase()
     },
 
     async ensureIssueClosed(issue: Issue, phase: Phase, close: boolean): Promise<boolean> {
-      const state = await execFile(
-        "gh",
-        ["issue", "view", String(issue.number), "--json", "state", "--jq", ".state"],
-        { cwd: directory },
-      )
+      const state = await run([
+        "issue",
+        "view",
+        String(issue.number),
+        "--json",
+        "state",
+        "--jq",
+        ".state",
+      ])
       // The issue was picked from the open list, so a closed state here means it was
       // closed during the step — by the agent or by this loop. Both count as closed.
       if (state.trim().toUpperCase() !== "OPEN") {
@@ -240,9 +243,7 @@ export function createGitHub(
       if (!close) return false
 
       const comment = `Реализовано автоматически (ralph, ветка ${phase.branch ?? "—"}).`
-      await execFile("gh", ["issue", "close", String(issue.number), "--comment", comment], {
-        cwd: directory,
-      })
+      await run(["issue", "close", String(issue.number), "--comment", comment])
       logger.log(`✅ Issue #${issue.number} закрыта`)
       return true
     },

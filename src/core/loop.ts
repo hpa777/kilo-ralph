@@ -35,8 +35,10 @@ import { createStateStore, lockFile, resolveStateDir, type StateStore } from "./
 import { ConfigError, loadConfig } from "./config.js"
 import { runPreflight } from "./preflight.js"
 import type {
+  CloseMode,
   Config,
   ExecFile,
+  Issue,
   Logger,
   Notifier,
   NotifierFactory,
@@ -52,6 +54,7 @@ import type {
 export const DEFAULT_REVIEW_TIMEOUT_MS = 15 * 60 * 1000
 export const DEFAULT_FIX_TIMEOUT_MS = 30 * 60 * 1000
 export const DEFAULT_FINALIZE_TIMEOUT_MS = 30 * 60 * 1000
+export const DEFAULT_LOCK_TTL_MINUTES = 24 * 60
 export { DEFAULT_FIX_MAX_ITERATIONS, DEFAULT_FINALIZE_PROMPT, DEFAULT_FIX_PROMPT, DEFAULT_PR_PROMPT, DEFAULT_REVIEW_PROMPT }
 
 export type LoopServices = {
@@ -82,26 +85,38 @@ export function currentPhase(config: Config, state: State): Phase | null {
   return { milestone: config.milestone ?? "", branch: config.branch }
 }
 
+export function resolveCloseMode(config: Config): CloseMode {
+  if (config.closeMode === "after-run" || config.closeMode === "after-merge") {
+    return config.closeMode
+  }
+  return config.closeIssues === false ? "after-merge" : "after-run"
+}
+
+type EnsurePrResult = {
+  pr: PrInfo | null
+  merged: boolean
+}
+
 async function ensurePr(
   services: LoopServices,
   phase: Phase,
   config: Config,
   phaseNumber: number,
-): Promise<PrInfo | null> {
+): Promise<EnsurePrResult> {
   const { github, kilo, logger, notifier, directory } = services
   const branch = phase.branch
-  if (!branch) return null
+  if (!branch) return { pr: null, merged: false }
 
   const existing = await github.findPr(branch, "open")
   if (existing) {
     logger.log(`ℹ️ PR уже существует: #${existing.number} ${existing.url}`)
-    return existing
+    return { pr: existing, merged: false }
   }
 
   const closed = await github.findPr(branch, "all")
   if (closed?.state === "MERGED") {
     logger.log(`ℹ️ PR #${closed.number} уже merged; создание PR и ревью пропускаем.`)
-    return null
+    return { pr: null, merged: true }
   }
 
   logger.log(`Создаём PR для ветки ${branch}...`)
@@ -121,7 +136,7 @@ async function ensurePr(
     number: created.number,
     url: created.url,
   })
-  return created
+  return { pr: created, merged: false }
 }
 
 async function runReview(
@@ -329,7 +344,7 @@ async function runFinalize(
   pr: PrInfo,
   phase: Phase,
   config: Config,
-): Promise<void> {
+): Promise<boolean> {
   const { git, github, kilo, logger } = services
   const branch = phase.branch
   if (!branch) throw new Error("finalizeEnabled: у фазы не задана branch")
@@ -339,7 +354,7 @@ async function runFinalize(
     logger.log(
       `⏭ Финальный промпт пропущен: последний вердикт ревью PR #${pr.number} — ${verdictLabel(verdict ?? "unknown")}`,
     )
-    return
+    return false
   }
 
   logger.log(`🏁 Финальный промпт для PR #${pr.number}: мелкие правки, merge и обновление main...`)
@@ -375,6 +390,7 @@ async function runFinalize(
   }
 
   logger.log(`✅ PR #${pr.number} смержен, локальный ${baseBranch} обновлён.`)
+  return true
 }
 
 export async function runStep(
@@ -412,45 +428,64 @@ export async function runStep(
   const milestone: MilestoneRef = await github.resolveMilestone(rawPhase.milestone)
   const phase: Phase = { ...rawPhase, milestone: milestone.title }
 
-  const issues = await github.listIssues(milestone.filter)
+  const pendingNumbers = new Set((state.pendingIssues ?? []).map((issue) => issue.number))
+  const issues = (await github.listIssues(milestone.filter)).filter(
+    (issue) => !pendingNumbers.has(issue.number),
+  )
+  const notifyIssueClosed = (issue: Issue, remaining: number) =>
+    notifier.notify("issue", {
+      project,
+      phase: state.phaseIndex + 1,
+      number: issue.number,
+      title: issue.title,
+      url: issue.url,
+      remaining,
+    })
 
   if (issues.length > 0) {
-    state.count++
-    saveState()
-
     const next = issues[0]
     context.issue = next.number
     context.pr = undefined
     logger.log(
-      `🔄 Фаза ${state.phaseIndex + 1} — Итерация ${state.count}/${maxIterations} — Issue #${next.number}: ${next.title}`,
+      `🔄 Фаза ${state.phaseIndex + 1} — Итерация ${state.count + 1}/${maxIterations} — Issue #${next.number}: ${next.title}`,
     )
     logger.log(`📋 Осталось: ${issues.length}`)
 
     const template = config.prompt ?? config.propmt ?? ""
     if (!template.trim()) throw new Error("prompt не задан в ralph.config.json")
 
-    await kilo.runKilo(renderPrompt(template, phase, next), config, config.model)
+    const runOptions = config.runTimeoutMs ? { timeoutMs: config.runTimeoutMs } : undefined
+    await kilo.runKilo(renderPrompt(template, phase, next), config, config.model, runOptions)
+    state.count++
+    saveState()
 
-    const closed = await github.ensureIssueClosed(next, phase, config.closeIssues !== false)
-    if (closed) {
-      await notifier.notify("issue", {
-        project,
-        phase: state.phaseIndex + 1,
-        number: next.number,
-        title: next.title,
-        url: next.url,
-        remaining: Math.max(0, issues.length - 1),
-      })
+    const closeMode = resolveCloseMode(config)
+    if (closeMode === "after-run") {
+      const closed = await github.ensureIssueClosed(next, phase, true)
+      if (closed) await notifyIssueClosed(next, Math.max(0, issues.length - 1))
+      return "next"
     }
+
+    const closed = await github.ensureIssueClosed(next, phase, false)
+    if (closed) {
+      await notifyIssueClosed(next, Math.max(0, issues.length - 1))
+      return "next"
+    }
+    state.pendingIssues = [...(state.pendingIssues ?? []), next]
+    saveState()
+    logger.log(`⏳ Issue #${next.number} будет закрыта после мержа PR (closeMode: after-merge)`)
     return "next"
   }
 
   context.issue = undefined
   context.pr = undefined
+  let merged = false
 
   if (phase.branch) {
     logger.log(`✅ Фаза ${state.phaseIndex + 1} завершена.`)
-    const pr = await ensurePr(services, phase, config, state.phaseIndex + 1)
+    const ensured = await ensurePr(services, phase, config, state.phaseIndex + 1)
+    merged = ensured.merged
+    const pr = ensured.pr
     if (pr) {
       context.pr = pr.number
       if ((phase.fixEnabled ?? config.fixEnabled) === false) {
@@ -460,11 +495,28 @@ export async function runStep(
         await runReviewAndFix(services, pr, phase, config, state)
       }
       if ((phase.finalizeEnabled ?? config.finalizeEnabled) !== false) {
-        await runFinalize(services, pr, phase, config)
+        const finalized = await runFinalize(services, pr, phase, config)
+        if (finalized) merged = true
       }
     }
   } else {
     logger.log(`✅ Фаза ${state.phaseIndex + 1} завершена.`)
+  }
+
+  const pending = state.pendingIssues ?? []
+  if (pending.length > 0) {
+    if (merged || !phase.branch) {
+      for (const [index, issue] of pending.entries()) {
+        const closed = await github.ensureIssueClosed(issue, phase, true)
+        if (closed) await notifyIssueClosed(issue, Math.max(0, pending.length - index - 1))
+      }
+      delete state.pendingIssues
+      saveState()
+    } else {
+      logger.log(
+        `⏳ Issues ${pending.map((issue) => `#${issue.number}`).join(", ")} останутся открытыми до мержа PR (closeMode: after-merge)`,
+      )
+    }
   }
 
   await notifier.notify("phase", {
@@ -489,7 +541,9 @@ export type RuntimeOptions = {
   platform: NodeJS.Platform
   homeDir: string
   pid: number
+  hostname?: string
   now?: () => Date
+  registerSignals?: (handler: (signal: string) => void) => () => void
   execFile?: ExecFile
   spawn?: SpawnFn
   isProcessAlive?: (pid: number) => boolean
@@ -507,6 +561,8 @@ export type RuntimeOptions = {
 export type RunLoopOptions = {
   resetProgress?: boolean
   logStart?: boolean
+  once?: boolean
+  phaseIndex?: number
 }
 
 export type Runtime = {
@@ -621,6 +677,8 @@ export function createRuntime(options: RuntimeOptions): Runtime {
       createLock({
         file: lockFile(directory, stateDirectory),
         pid: options.pid,
+        hostname: options.hostname,
+        ttlMs: (config.lockTtlMinutes ?? DEFAULT_LOCK_TTL_MINUTES) * 60_000,
         now,
         isProcessAlive: options.isProcessAlive,
       })
@@ -638,8 +696,20 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     })
     const context: RunContext = {}
     const project = basename(directory)
+    let lockReleased = false
+    const releaseLock = (): void => {
+      if (lockReleased) return
+      lockReleased = true
+      lock.release()
+    }
+    let unregisterSignals: (() => void) | undefined
 
     try {
+      unregisterSignals = options.registerSignals?.((signal) => {
+        logger.log(`⛔ Получен ${signal}: снимаем lock`)
+        releaseLock()
+      })
+
       if (options.skipPreflight !== true) {
         const preflight = await runPreflight({
           directory,
@@ -651,6 +721,12 @@ export function createRuntime(options: RuntimeOptions): Runtime {
         }
       }
 
+      if (config.switchBranch !== false && (await git.isDirty())) {
+        throw new Error(
+          "нельзя запустить цикл: в рабочем дереве есть незакоммиченные изменения (switchBranch=true)",
+        )
+      }
+
       if (resetProgress) {
         const telegramSent = state.telegramSent
         state.count = 0
@@ -658,6 +734,18 @@ export function createRuntime(options: RuntimeOptions): Runtime {
         state.fixAttempts = 0
         state.fixPendingReview = false
         state.telegramSent = telegramSent
+        stateStore.save(state)
+      }
+
+      if (loopOptions.phaseIndex !== undefined) {
+        const target = loopOptions.phaseIndex
+        if (!Number.isInteger(target) || target < 0) {
+          throw new Error("phaseIndex должен быть неотрицательным целым числом")
+        }
+        state.phaseIndex = target
+        state.count = 0
+        state.fixAttempts = 0
+        state.fixPendingReview = false
         stateStore.save(state)
       }
 
@@ -685,7 +773,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
         stateStore,
         notifier,
       }
-      const maxSteps = config.maxSteps ?? 100
+      const maxSteps = loopOptions.once ? 1 : config.maxSteps ?? 100
       for (let step = 0; step < maxSteps; step++) {
         const fresh = loadCurrentConfig()
         if (!fresh?.active) {
@@ -698,6 +786,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
         const result = await runStep(services, config, state, context)
         if (result === "done") return { status: "done" }
         if (result === "limit") return { status: "limit" }
+        if (loopOptions.once) return { status: "once" }
       }
       return { status: "maxSteps" }
     } catch (error) {
@@ -711,7 +800,8 @@ export function createRuntime(options: RuntimeOptions): Runtime {
       logger.log(`💥 ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`)
       throw error
     } finally {
-      lock.release()
+      unregisterSignals?.()
+      releaseLock()
     }
   }
 

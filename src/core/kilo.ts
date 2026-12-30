@@ -4,6 +4,7 @@ import { createInterface } from "node:readline"
 import type { Config, ExecFile, Logger } from "./types.js"
 
 export const DEFAULT_MAX_REPEATED_TOOL_CALLS = 4
+export const DEFAULT_KILO_RUN_TIMEOUT_MS = 60 * 60 * 1000
 
 export type SpawnOptions = {
   cwd?: string
@@ -149,14 +150,15 @@ export function createKilo(options: KiloOptions): Kilo {
     model?: string,
     runOptions: KiloRunOptions = {},
   ): Promise<void> {
-    const { json = false, detectLoop = false, timeoutMs = 0 } = runOptions
+    const { json = false, detectLoop = false, timeoutMs = DEFAULT_KILO_RUN_TIMEOUT_MS } =
+      runOptions
     const bin = await resolveKilo()
     if (!bin) throw new Error("kilo CLI не найден: установите CLI или задайте KILO_BIN")
 
     const args = ["run", prompt, "--dir", directory]
     if (model) args.push("--model", model)
     if (config.agent) args.push("--agent", config.agent)
-    if (config.autoApprove !== false) args.push("--auto")
+    if (config.autoApprove === true) args.push("--auto")
     if (json) args.push("--format", "json")
 
     logger.log(`→ kilo run${model ? ` (${model})` : ""}: ${prompt}`)

@@ -246,7 +246,7 @@ describe("runKilo", () => {
     const { spawn, calls } = makeSpawn()
     const { kilo } = makeKilo({ env: { KILO_BIN: "/bin/kilo" }, spawn })
 
-    await kilo.runKilo("prompt", { autoApprove: false })
+    await kilo.runKilo("prompt", {})
 
     expect(calls[0].args).toEqual(["run", "prompt", "--dir", "/tmp/project"])
     expect(calls[0].options.env?.KILO_RALPH_CHILD).toBe("1")
@@ -275,7 +275,7 @@ describe("runKilo", () => {
     })
     const { kilo, logs } = makeKilo({ env: { KILO_BIN: "/bin/kilo" }, spawn })
 
-    await kilo.runKilo("prompt", {}, undefined, { json: true })
+    await kilo.runKilo("prompt", { autoApprove: true }, undefined, { json: true })
 
     expect(calls[0].args).toEqual([
       "run",

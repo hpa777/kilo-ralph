@@ -18,6 +18,7 @@ describe("templates", () => {
     expect(config).toHaveProperty("fixEnabled")
     expect(config).toHaveProperty("finalizeEnabled")
     expect(config).toHaveProperty("telegramEnabled")
+    expect(config.autoApprove).toBe(false)
   })
 
   it("agent template documents issue workflow and UTF-8 rules", () => {

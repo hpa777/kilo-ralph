@@ -5,11 +5,15 @@ export type Phase = {
   finalizeEnabled?: boolean
 }
 
+export type CloseMode = "after-run" | "after-merge"
+
 export type Config = {
   configVersion?: number
   active?: boolean
   stateDir?: string
   baseBranch?: string
+  lockTtlMinutes?: number
+  runTimeoutMs?: number
   telegramEnabled?: boolean
   telegramEvents?: string[]
   milestone?: string
@@ -38,6 +42,7 @@ export type Config = {
   maxSteps?: number
   autoApprove?: boolean
   closeIssues?: boolean
+  closeMode?: CloseMode
   switchBranch?: boolean
 }
 
@@ -48,6 +53,7 @@ export type State = {
   fixAttempts: number
   fixPendingReview: boolean
   telegramSent: string[]
+  pendingIssues?: Issue[]
 }
 
 export type Issue = {
@@ -77,6 +83,7 @@ export type RunLoopResult =
   | { status: "done" }
   | { status: "limit" }
   | { status: "stopped" }
+  | { status: "once" }
   | { status: "maxSteps" }
 
 export type Logger = {

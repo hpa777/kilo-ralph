@@ -3,6 +3,8 @@
   "active": false,
   "stateDir": ".agents",
   "baseBranch": "main",
+  "lockTtlMinutes": 1440,
+  "runTimeoutMs": 3600000,
   "phases": [
     {
       "milestone": "MVP",
@@ -19,8 +21,9 @@
   ],
   "maxIterations": 10,
   "maxSteps": 100,
-  "autoApprove": true,
+  "autoApprove": false,
   "closeIssues": true,
+  "closeMode": "after-run",
   "switchBranch": true,
   "telegramEnabled": false,
   "telegramEvents": [

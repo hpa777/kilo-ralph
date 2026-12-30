@@ -13,6 +13,8 @@ export const CONFIG_KEYS = [
   "active",
   "stateDir",
   "baseBranch",
+  "lockTtlMinutes",
+  "runTimeoutMs",
   "telegramEnabled",
   "telegramEvents",
   "milestone",
@@ -41,6 +43,7 @@ export const CONFIG_KEYS = [
   "maxSteps",
   "autoApprove",
   "closeIssues",
+  "closeMode",
   "switchBranch",
 ] as const
 
@@ -76,6 +79,8 @@ const STRING_KEYS = [
 ] as const
 
 const POSITIVE_NUMBER_KEYS = [
+  "lockTtlMinutes",
+  "runTimeoutMs",
   "reviewTimeoutMs",
   "fixTimeoutMs",
   "finalizeTimeoutMs",
@@ -247,6 +252,21 @@ export function validateConfig(raw: unknown, file: string | null = null): Config
         `"configVersion": версия ${value} не поддерживается (максимум ${CURRENT_CONFIG_VERSION})`,
       )
     }
+  }
+
+  if ("closeMode" in input) {
+    const value = input.closeMode
+    if (value !== "after-run" && value !== "after-merge") {
+      errors.push(
+        `"closeMode": ожидается "after-run" или "after-merge", получено ${JSON.stringify(value)}`,
+      )
+    }
+  }
+
+  if (input.autoApprove === true) {
+    warnings.push(
+      '"autoApprove": true — агент выполняет инструменты без подтверждения; запускайте цикл в отдельной ветке или worktree',
+    )
   }
 
   if ("telegramEvents" in input) {

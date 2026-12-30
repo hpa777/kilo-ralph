@@ -67,9 +67,28 @@ export function migrateState(raw: unknown): Record<string, unknown> {
   return input
 }
 
+function normalizePendingIssues(value: unknown): State["pendingIssues"] {
+  if (!Array.isArray(value)) return undefined
+  const seen = new Set<number>()
+  const pending: NonNullable<State["pendingIssues"]> = []
+  for (const item of value) {
+    if (!isPlainObject(item)) continue
+    if (typeof item.number !== "number" || !Number.isInteger(item.number) || item.number <= 0) continue
+    if (seen.has(item.number)) continue
+    seen.add(item.number)
+    pending.push({
+      number: item.number,
+      title: typeof item.title === "string" ? item.title : "",
+      url: typeof item.url === "string" ? item.url : "",
+    })
+  }
+  return pending.length > 0 ? pending : undefined
+}
+
 export function normalizeState(raw: unknown): State {
   const migrated = migrateState(raw)
-  const state: State = { ...defaultState(), ...(migrated as Partial<State>) }
+  const { pendingIssues, ...rest } = migrated
+  const state: State = { ...defaultState(), ...(rest as Partial<State>) }
   if (!Number.isInteger(state.count)) state.count = 0
   if (!Number.isInteger(state.phaseIndex)) state.phaseIndex = 0
   if (!Number.isInteger(state.fixAttempts) || state.fixAttempts < 0) state.fixAttempts = 0
@@ -77,6 +96,8 @@ export function normalizeState(raw: unknown): State {
   state.telegramSent = Array.isArray(state.telegramSent)
     ? state.telegramSent.filter((key): key is string => typeof key === "string")
     : []
+  const normalizedPending = normalizePendingIssues(pendingIssues)
+  if (normalizedPending) state.pendingIssues = normalizedPending
   state.version = STATE_VERSION
   return state
 }

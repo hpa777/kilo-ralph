@@ -210,6 +210,18 @@ describe("milestones and issues", () => {
 })
 
 describe("pull requests and issues", () => {
+  it("passes the configured timeout to gh commands", async () => {
+    let seenTimeout: number | undefined
+    const execFile: ExecFile = async (_command, _args, options) => {
+      seenTimeout = options?.timeout
+      return "[]"
+    }
+    const { logger } = makeLogger()
+    const github = createGitHub("/repo", execFile, logger, { timeoutMs: 5000 })
+    await expect(github.findPr("feat/mvp", "all")).resolves.toBeNull()
+    expect(seenTimeout).toBe(5000)
+  })
+
   it("returns the existing PR for a branch", async () => {
     const { execFile, calls } = makeExec(() =>
       JSON.stringify([{ number: 12, url: "https://x/pr/12", state: "OPEN" }]),

@@ -1,21 +1,27 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs"
-import { homedir } from "node:os"
+import { homedir, hostname as osHostname } from "node:os"
 import { resolve } from "node:path"
 import { loadConfig } from "./core/config.js"
-import { createLogger } from "./core/logger.js"
+import { createLogger, secretsFromEnv } from "./core/logger.js"
 import { createRuntime, currentPhase, nodeExecFile } from "./core/loop.js"
 import { lockFile, resolveStateDir } from "./core/state.js"
 import { formatDoctorReport, runDoctor } from "./doctor.js"
 import { describeInitFile, runInit } from "./init.js"
 import { createTelegramNotifier } from "./ralph-telegram.mjs"
+import { registerProcessSignals } from "./signals.js"
 
 type CommandName = "run" | "init" | "doctor"
+
+const EXIT_ERROR = 1
+const EXIT_USAGE = 2
+const EXIT_LOCKED = 3
+const EXIT_INACTIVE = 4
 
 const USAGE = `kilo-ralph — автономный цикл по GitHub issues
 
 Использование:
-  kilo-ralph [run] [--dir <path>] [--dry-run]
+  kilo-ralph [run] [--dir <path>] [--dry-run] [--once] [--phase <N>] [--reset] [--json]
   kilo-ralph init [--dir <path>] [--force] [--template <path>] [--no-gitignore]
   kilo-ralph doctor [--dir <path>] [--json]
 
@@ -27,19 +33,36 @@ const USAGE = `kilo-ralph — автономный цикл по GitHub issues
 Опции:
   --dir <path>        каталог проекта (по умолчанию текущий)
   --dry-run           показать фазу и промпт, не запуская kilo
+  --once              выполнить один шаг цикла и выйти
+  --phase <N>         начать с фазы N (нумерация с 1)
+  --reset             сбросить прогресс state перед запуском
+  --json              вывести результат run/doctor в JSON (логи run пишутся в stderr)
   --force             перезаписать существующие файлы (init)
   --template <path>   свой шаблон конфига или каталог шаблонов (init)
   --no-gitignore      не изменять .gitignore (init)
-  --json              вывести отчёт doctor в JSON
   --help, -h          показать справку
-  --version, -v       показать версию`
+  --version, -v       показать версию
+
+Коды выхода:
+  0  успех
+  1  ошибка выполнения
+  2  ошибка аргументов или конфигурации
+  3  цикл уже выполняется (lock)
+  4  цикл выключен (active=false)`
+
+class CliUsageError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "CliUsageError"
+  }
+}
 
 function parseCommand(argv: string[]): { command: CommandName; args: string[] } {
   const args = [...argv]
   const first = args[0]
   if (!first || first.startsWith("-")) return { command: "run", args }
   if (first !== "run" && first !== "init" && first !== "doctor") {
-    throw new Error(`неизвестная команда "${first}". Используйте --help для справки`)
+    throw new CliUsageError(`неизвестная команда "${first}". Используйте --help для справки`)
   }
   args.shift()
   return { command: first, args }
@@ -49,7 +72,7 @@ function optionValue(args: string[], flag: string): string | undefined {
   const index = args.indexOf(flag)
   if (index < 0) return undefined
   const value = args[index + 1]
-  if (!value || value.startsWith("-")) throw new Error(`${flag} требует значение`)
+  if (!value || value.startsWith("-")) throw new CliUsageError(`${flag} требует значение`)
   return value
 }
 
@@ -57,14 +80,14 @@ function validateFlags(args: string[], booleanFlags: string[], valueFlags: strin
   for (let index = 0; index < args.length; index++) {
     const token = args[index]
     if (!token.startsWith("-")) {
-      throw new Error(`лишний аргумент "${token}"`)
+      throw new CliUsageError(`лишний аргумент "${token}"`)
     }
     if (booleanFlags.includes(token)) continue
     if (valueFlags.includes(token)) {
       index++
       continue
     }
-    throw new Error(`неизвестная опция "${token}". Используйте --help для справки`)
+    throw new CliUsageError(`неизвестная опция "${token}". Используйте --help для справки`)
   }
 }
 
@@ -81,6 +104,10 @@ function readVersion(): string {
   } catch {
     return "unknown"
   }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message ?? String(error) : String(error)
 }
 
 async function runInitCommand(args: string[]): Promise<void> {
@@ -111,7 +138,7 @@ async function runInitCommand(args: string[]): Promise<void> {
   for (const warning of result.warnings) console.log(`⚠️ ${warning}`)
   for (const hint of result.hints) console.log(`ℹ️ ${hint}`)
   for (const error of result.errors) console.log(`❌ ${error}`)
-  if (!result.ok) process.exitCode = 1
+  if (!result.ok) process.exitCode = EXIT_ERROR
 }
 
 async function runDoctorCommand(args: string[]): Promise<void> {
@@ -134,48 +161,88 @@ async function runDoctorCommand(args: string[]): Promise<void> {
   } else {
     console.log(formatDoctorReport(report))
   }
-  if (!report.ok) process.exitCode = 1
+  if (!report.ok) process.exitCode = EXIT_ERROR
 }
 
 async function runLoopCommand(args: string[]): Promise<void> {
-  validateFlags(args, ["--dry-run", "--help", "-h"], ["--dir"])
+  validateFlags(
+    args,
+    ["--dry-run", "--once", "--reset", "--json", "--help", "-h"],
+    ["--dir", "--phase"],
+  )
   if (args.includes("--help") || args.includes("-h")) {
     console.log(USAGE)
     return
   }
   const root = resolveDirectory(args)
   const dryRun = args.includes("--dry-run")
+  const once = args.includes("--once")
+  const reset = args.includes("--reset")
+  const json = args.includes("--json")
+  const phaseValue = optionValue(args, "--phase")
   const home = homedir()
+  const secrets = secretsFromEnv(process.env)
 
-  let logger = createLogger({
-    directory: root,
-    writeLine: (message) => console.log(message),
-    writeRaw: (text) => process.stdout.write(text),
-  })
+  let phaseNumber: number | undefined
+  if (phaseValue !== undefined) {
+    phaseNumber = Number(phaseValue)
+    if (!Number.isInteger(phaseNumber) || phaseNumber < 1) {
+      throw new CliUsageError("--phase требует положительное целое число (номер фазы с 1)")
+    }
+  }
+
+  function buildLogger(stateDirectory?: string) {
+    return createLogger({
+      directory: root,
+      stateDir: stateDirectory,
+      secrets,
+      writeLine: (message) => {
+        if (json) console.error(message)
+        else console.log(message)
+      },
+      writeRaw: (text) => {
+        if (json) process.stderr.write(text)
+        else process.stdout.write(text)
+      },
+    })
+  }
+
+  let logger = buildLogger()
 
   const loaded = loadConfig(root, process.env, { homeDir: home })
   const config = loaded.status === "ok" ? loaded.config : null
-  logger = createLogger({
-    directory: root,
-    stateDir: resolveStateDir(root, config),
-    writeLine: (message) => console.log(message),
-    writeRaw: (text) => process.stdout.write(text),
-  })
+  logger = buildLogger(resolveStateDir(root, config))
 
-  function fail(message: string): never {
+  function fail(message: string, code: number = EXIT_ERROR): never {
     logger.log(`💥 ${message}`)
-    process.exit(1)
+    process.exit(code)
   }
 
   if (loaded.status === "missing") {
-    fail("ralph.config.json не найден: ожидается .agents/ralph.config.json")
+    fail("ralph.config.json не найден: ожидается .agents/ralph.config.json", EXIT_USAGE)
   }
   if (loaded.status === "invalid") {
-    fail(`ошибка конфигурации ${loaded.file}:\n- ${loaded.errors.join("\n- ")}`)
+    fail(`ошибка конфигурации ${loaded.file}:\n- ${loaded.errors.join("\n- ")}`, EXIT_USAGE)
   }
   for (const warning of loaded.warnings) logger.log(`⚠️ ${warning}`)
-  if (!config) fail("не удалось прочитать ralph.config.json")
-  if (!config.active) fail('цикл выключен: поставьте "active": true в .agents/ralph.config.json')
+  if (!config) fail("не удалось прочитать ralph.config.json", EXIT_USAGE)
+  if (!config.active) {
+    fail('цикл выключен: поставьте "active": true в .agents/ralph.config.json', EXIT_INACTIVE)
+  }
+
+  let phaseIndex: number | undefined
+  if (phaseNumber !== undefined) {
+    if (Array.isArray(config.phases)) {
+      if (phaseNumber > config.phases.length) {
+        throw new CliUsageError(
+          `фаза ${phaseNumber} не существует: в конфиге ${config.phases.length} фаз`,
+        )
+      }
+    } else if (phaseNumber > 1) {
+      throw new CliUsageError(`фаза ${phaseNumber} не существует: в конфиге не задан phases`)
+    }
+    phaseIndex = phaseNumber - 1
+  }
 
   const runtime = createRuntime({
     directory: root,
@@ -184,7 +251,9 @@ async function runLoopCommand(args: string[]): Promise<void> {
     platform: process.platform,
     homeDir: home,
     pid: process.pid,
+    hostname: osHostname(),
     now: () => new Date(),
+    registerSignals: registerProcessSignals,
     notifierFactory: ({ getConfig, state, saveState, log }) =>
       createTelegramNotifier({
         getConfig,
@@ -200,37 +269,76 @@ async function runLoopCommand(args: string[]): Promise<void> {
   if (!template.trim()) fail("prompt не задан в ralph.config.json")
 
   if (dryRun) {
-    const phase = currentPhase(config, state)
+    const effectivePhaseIndex = phaseIndex ?? (reset ? 0 : state.phaseIndex)
+    const phase = currentPhase(config, { ...state, phaseIndex: effectivePhaseIndex })
     if (!phase) fail("все фазы уже завершены; удалите .agents/ralph.iterations.json")
     const milestone = await runtime.resolveMilestone(phase.milestone)
-    console.log(`Фаза ${state.phaseIndex + 1}, milestone: ${milestone.title}`)
-    console.log(`Ветка: ${phase.branch ?? "—"}`)
-    console.log("Промпт:")
-    console.log(
-      runtime.renderPrompt(
-        template,
-        { ...phase, milestone: milestone.title },
-        undefined,
-        { baseBranch: config.baseBranch },
-      ),
+    const prompt = runtime.renderPrompt(
+      template,
+      { ...phase, milestone: milestone.title },
+      undefined,
+      { baseBranch: config.baseBranch },
     )
+    if (json) {
+      process.stdout.write(
+        `${JSON.stringify(
+          {
+            mode: "dry-run",
+            directory: root,
+            phase: effectivePhaseIndex + 1,
+            milestone: milestone.title,
+            branch: phase.branch ?? null,
+            prompt,
+          },
+          null,
+          2,
+        )}\n`,
+      )
+    } else {
+      console.log(`Фаза ${effectivePhaseIndex + 1}, milestone: ${milestone.title}`)
+      console.log(`Ветка: ${phase.branch ?? "—"}`)
+      console.log("Промпт:")
+      console.log(prompt)
+    }
     return
   }
 
   let result
   try {
-    result = await runtime.runLoop({ resetProgress: true, logStart: true })
-  } catch {
-    process.exit(1)
+    result = await runtime.runLoop({
+      resetProgress: reset,
+      logStart: true,
+      once,
+      phaseIndex,
+    })
+  } catch (error) {
+    if (json) {
+      process.stdout.write(
+        `${JSON.stringify({ status: "error", directory: root, message: errorMessage(error) })}\n`,
+      )
+    }
+    process.exit(EXIT_ERROR)
   }
 
   if (result.status === "inactive") {
-    fail('цикл выключен: поставьте "active": true в .agents/ralph.config.json')
+    if (json) process.stdout.write(`${JSON.stringify(result)}\n`)
+    fail('цикл выключен: поставьте "active": true в .agents/ralph.config.json', EXIT_INACTIVE)
   }
   if (result.status === "locked") {
+    if (json) process.stdout.write(`${JSON.stringify(result)}\n`)
     const pid = result.pid !== null ? ` (pid ${result.pid})` : ""
     fail(
       `ralph уже выполняется${pid}; удалите ${lockFile(root, resolveStateDir(root, config))}, если это не так`,
+      EXIT_LOCKED,
+    )
+  }
+  if (json) {
+    process.stdout.write(
+      `${JSON.stringify({
+        ...result,
+        directory: root,
+        phase: runtime.readState().phaseIndex + 1,
+      })}\n`,
     )
   }
 }
@@ -252,6 +360,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error(`💥 ${error instanceof Error ? (error.message ?? String(error)) : String(error)}`)
-  process.exit(1)
+  console.error(`💥 ${errorMessage(error)}`)
+  process.exit(error instanceof CliUsageError ? EXIT_USAGE : EXIT_ERROR)
 })

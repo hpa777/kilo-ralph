@@ -1,9 +1,10 @@
-import { homedir } from "node:os"
+import { homedir, hostname as osHostname } from "node:os"
 import type { Plugin } from "@kilocode/plugin"
 import { loadConfig } from "./core/config.js"
-import { createLogger } from "./core/logger.js"
+import { createLogger, secretsFromEnv } from "./core/logger.js"
 import { createRuntime } from "./core/loop.js"
 import { resolveStateDir } from "./core/state.js"
+import { registerProcessSignals } from "./signals.js"
 
 export const TELEGRAM_EVENT_NAMES = [
   "start",
@@ -304,7 +305,11 @@ const Ralph: Plugin = async ({ client, directory }) => ({
     }
 
     running.add(directory)
-    const logger = createLogger({ directory, stateDir: resolveStateDir(directory, config) })
+    const logger = createLogger({
+      directory,
+      stateDir: resolveStateDir(directory, config),
+      secrets: secretsFromEnv(process.env),
+    })
     const runtime = createRuntime({
       directory,
       env: process.env,
@@ -312,7 +317,9 @@ const Ralph: Plugin = async ({ client, directory }) => ({
       platform: process.platform,
       homeDir: home,
       pid: process.pid,
+      hostname: osHostname(),
       now: () => new Date(),
+      registerSignals: registerProcessSignals,
       notifierFactory: ({ getConfig, state, saveState, log }) =>
         createTelegramNotifier({
           getConfig,
