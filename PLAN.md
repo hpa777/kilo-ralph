@@ -156,17 +156,17 @@ test/
 
 Оценка: 1 день.
 
-### Фаза 3. `init` и `doctor`
+### Фаза 3. `init` и `doctor` — сделано
 
-- [ ] `kilo-ralph init` создаёт:
+- [x] `kilo-ralph init` создаёт:
       `.agents/ralph.config.json` с `"active": false`,
       `.agents/ralph.md`,
       записи в `.gitignore`,
       при необходимости подсказку про `tsconfig.exclude`.
-- [ ] Флаги: `--force`, `--dir`, `--template`, `--no-gitignore`.
-- [ ] `kilo-ralph doctor` проверяет Node, git, gh, авторизацию, kilo, конфиг, milestone, issues.
-- [ ] `kilo-ralph doctor --json` для CI и отладки.
-- [ ] Не перезаписывать существующие файлы без `--force`.
+- [x] Флаги: `--force`, `--dir`, `--template`, `--no-gitignore`.
+- [x] `kilo-ralph doctor` проверяет Node, git, gh, авторизацию, kilo, конфиг, milestone, issues.
+- [x] `kilo-ralph doctor --json` для CI и отладки.
+- [x] Не перезаписывать существующие файлы без `--force`.
 
 Критерий готовности: новый проект настраивается одной командой, `doctor` объясняет каждую проблему.
 

@@ -15,8 +15,9 @@ issues заканчиваются — создаёт PR, прогоняет code
 `0.2.0` — версия синхронизирована с рабочим циклом проекта `iico-integration`: автоисправление
 замечаний code review, финальный merge-промпт, Telegram-уведомления, запасная модель ревью, проверка
 публикации отзыва и защита от циклов tool-call. Логика цикла вынесена в общее ядро `src/core/`;
-плагин (`src/index.ts`) и CLI (`src/cli.ts`) — тонкие входы поверх него. Команда `init`, `doctor`
-и полноценные интеграционные тесты запланированы в [PLAN.md](./PLAN.md).
+плагин (`src/index.ts`) и CLI (`src/cli.ts`) — тонкие входы поверх него. Команды `kilo-ralph init`
+и `kilo-ralph doctor` настраивают проект и диагностируют окружение. Полноценные интеграционные тесты
+запланированы в [PLAN.md](./PLAN.md).
 
 ## Требования
 
@@ -92,15 +93,41 @@ Kilo подхватывает все `.ts`/`.js` из `.kilo/plugin/`, `.kilo/pl
 
 ## Настройка проекта
 
-1. Скопируйте шаблоны конфига и правил агента:
+Быстрый старт одной командой:
+
+```bash
+npx kilo-ralph init --dir .
+```
+
+Команда создаёт:
+
+- `.agents/ralph.config.json` из шаблона с `"active": false` (существующий файл не перезаписывается);
+- `.agents/ralph.md` — правила работы агента в цикле;
+- записи `.agents/ralph.iterations.json`, `.agents/ralph.lock`, `.agents/ralph.log` в `.gitignore`.
+
+Флаги `init`:
+
+| Флаг | Назначение |
+|---|---|
+| `--dir <path>` | Каталог проекта (по умолчанию текущий). |
+| `--force` | Перезаписать существующие `.agents/ralph.config.json` и `.agents/ralph.md`. |
+| `--template <path>` | Свой шаблон конфига (JSON) или каталог с `ralph.config.example.json` и `ralph.md`. Поле `active` всегда принудительно ставится в `false`. |
+| `--no-gitignore` | Не изменять `.gitignore`. |
+
+После `init`:
+
+1. Заполните `milestone` (или `phases`), `branch` и `prompt`, поставьте `"active": true`.
+2. Проверьте окружение и конфиг:
 
    ```bash
-   mkdir -p .agents
-   cp node_modules/kilo-ralph/templates/ralph.config.example.json .agents/ralph.config.json
-   cp node_modules/kilo-ralph/templates/ralph.md .agents/ralph.md
+   npx kilo-ralph doctor --dir .
    ```
 
-2. Скопируйте скилы и команду research (если планируете использовать PRD → план → issues → research):
+   `doctor` проверяет Node.js 20+, `git`, `gh`, `gh auth status`, `kilo`, конфиг, milestone и
+   доступность issues. Для CI и отладки используйте `doctor --json` — команда печатает только JSON и
+   возвращает код выхода 1 при ошибках.
+
+3. При необходимости скопируйте скилы и команду research (если планируете PRD → план → issues → research):
 
    ```bash
    mkdir -p .kilo/skills/prd .kilo/skills/plan .kilo/skills/issues .kilo/command
@@ -110,20 +137,10 @@ Kilo подхватывает все `.ts`/`.js` из `.kilo/plugin/`, `.kilo/pl
    cp node_modules/kilo-ralph/commands/research.md .kilo/command/research.md
    ```
 
-3. Заполните `milestone` (или `phases`), `branch` и `prompt`, поставьте `"active": true`.
-4. Добавьте в `.gitignore` проекта:
-
-   ```gitignore
-   .agents/ralph.iterations.json
-   .agents/ralph.lock
-   .agents/ralph.log
-   ```
-
-5. Проверьте `gh auth status`.
-6. Перезапустите Kilo и завершите ход агента — плагин начнёт цикл.
+4. Перезапустите Kilo и завершите ход агента — плагин начнёт цикл.
 
 Если `tsc --noEmit` проверяет все файлы проекта и вы копируете плагин в `.kilo/plugin/`, исключите
-`.kilo`:
+`.kilo` (при наличии `tsconfig.json` без `.kilo` в `exclude` команда `init` напомнит об этом):
 
 ```json
 "exclude": ["node_modules", "dist", ".kilo"]
@@ -143,6 +160,15 @@ npx kilo-ralph --dir /path/to/project
 
 # показать фазу и промпт, ничего не запуская
 npx kilo-ralph --dry-run --dir .
+
+# настроить проект или проверить окружение
+npx kilo-ralph init --dir .
+npx kilo-ralph doctor --dir .
+npx kilo-ralph doctor --json --dir .
+
+# справка и версия
+npx kilo-ralph --help
+npx kilo-ralph --version
 ```
 
 Скрипт требует `"active": true`, сбрасывает `.agents/ralph.iterations.json` и начинает с первой
@@ -484,6 +510,8 @@ tool-call’е. Для ревью выбирайте проверенную мо
 
 ## Отладка
 
+- Начните с `kilo-ralph doctor`: команда покажет, что именно не настроено (конфиг, инструменты,
+  авторизация, milestone, issues); `--json` удобен для CI и приложения к issue.
 - Плагин не загрузился: `kilo --print-logs --log-level DEBUG`, проверить путь файла и перезапустить Kilo.
 - Цикл не стартует: проверить `active`, наличие `.agents/ralph.config.json`, что сообщение завершило
   ход (событие `session.idle`), и что сессия не является subagent-сессией.
@@ -534,9 +562,10 @@ npm run build
 ```
 
 Структура: `src/index.ts` (тонкий вход плагина и inline-копия Telegram-форматтера), `src/cli.ts`
-(тонкий вход CLI), `src/core/*` (общее ядро: config, state, lock, prompt, git, github, kilo, loop,
-logger, types), `src/ralph-telegram.mjs` и `src/ralph-telegram.d.mts` (Telegram-уведомления CLI),
-`templates/`, `skills/`, `commands/`, `test/` (включая `test/core/*` без реальных `gh`/`kilo`).
+(тонкий вход CLI), `src/init.ts` и `src/doctor.ts` (команды настройки и диагностики), `src/core/*`
+(общее ядро: config, state, lock, prompt, git, github, kilo, loop, logger, types),
+`src/ralph-telegram.mjs` и `src/ralph-telegram.d.mts` (Telegram-уведомления CLI), `templates/`,
+`skills/`, `commands/`, `test/` (включая `test/core/*` без реальных `gh`/`kilo`).
 План развития — в [PLAN.md](./PLAN.md).
 
 ## Лицензия

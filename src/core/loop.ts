@@ -522,7 +522,7 @@ export type Runtime = {
   runLoop: (options?: RunLoopOptions) => Promise<RunLoopResult>
 }
 
-const nodeExecFile: ExecFile = (command, args, options = {}) =>
+export const nodeExecFile: ExecFile = (command, args, options = {}) =>
   new Promise((resolve, reject) => {
     execFile(
       command,
