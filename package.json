@@ -1,0 +1,51 @@
+{
+  "name": "kilo-ralph",
+  "version": "0.2.0",
+  "description": "Autonomous GitHub issue loop plugin for Kilo Code",
+  "type": "module",
+  "keywords": [
+    "kilo",
+    "kilo-code",
+    "plugin",
+    "ralph",
+    "automation",
+    "github"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "import": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "kilo-ralph": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "templates",
+    "skills",
+    "commands",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "ci": "npm run typecheck && npm test && npm run build",
+    "prepublishOnly": "npm run ci"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "devDependencies": {
+    "@kilocode/plugin": "^7.8.18",
+    "@types/node": "^22.0.0",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.0"
+  }
+}

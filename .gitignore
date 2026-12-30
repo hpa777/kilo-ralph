@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+*.log
+*.tgz
+
+.env
+.env.*
+!.env.example
+
+.agents/ralph.iterations.json
+.agents/ralph.lock
+.agents/ralph.log
+
+.DS_Store
+Thumbs.db

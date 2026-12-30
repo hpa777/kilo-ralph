@@ -1,0 +1,51 @@
+{
+  "active": false,
+  "phases": [
+    {
+      "milestone": "MVP",
+      "branch": "feat/mvp",
+      "fixEnabled": true,
+      "finalizeEnabled": true
+    },
+    {
+      "milestone": "Webhooks",
+      "branch": "feat/webhooks",
+      "fixEnabled": false,
+      "finalizeEnabled": false
+    }
+  ],
+  "maxIterations": 10,
+  "maxSteps": 100,
+  "autoApprove": true,
+  "closeIssues": true,
+  "switchBranch": true,
+  "telegramEnabled": false,
+  "telegramEvents": [
+    "start",
+    "issue",
+    "phase",
+    "pr",
+    "review",
+    "fix",
+    "error",
+    "limit",
+    "done",
+    "stop"
+  ],
+  "agent": "code",
+  "model": "deepseek/deepseek-flash",
+  "reviewModel": "deepseek/deepseek-flash",
+  "reviewFallbackModel": "kilo/deepseek/deepseek-v4-flash",
+  "reviewTimeoutMs": 900000,
+  "fixEnabled": true,
+  "fixMaxIterations": 3,
+  "fixTimeoutMs": 1800000,
+  "finalizeEnabled": true,
+  "finalizePrompt": "В PR #{pr} прочитай последний code review и исправь мелкие замечания.\nЗатем закоммить и запушь изменения в ветку этого PR.\nПосле успешного завершения проверок смержи PR.\nВ конце переключи локальную ветку на main и подтяни последние изменения из удалённого репозитория.",
+  "finalizeModel": "deepseek/deepseek-flash",
+  "finalizeTimeoutMs": 1800000,
+  "maxRepeatedToolCalls": 4,
+  "prompt": "Возьми Issue #{issue} из milestone '{milestone}' и реализуй её. Не создавай PR — закрой Issue через closes в commit.",
+  "prPrompt": "Создай PR из ветки {branch} в main с названием 'feat: {milestone}'. Если PR для этой ветки уже открыт, не создавай дубликат — сообщи его номер и URL.",
+  "reviewPrompt": "Проведи code review PR #{pr} ({url}) из ветки {branch} в main.\n\nОграничения:\n- Только чтение и публикация отзыва: не меняй файлы, не коммить и не пуш.\n- Номер PR уже известен: #{pr}. Не ищи его через gh pr list.\n- Не повторяй одинаковые команды: если вызов упал, исправь его или сообщи об ошибке; максимум 2 попытки.\n- Все файлы — UTF-8: текст отзыва создай инструментом write и публикуй из этого файла через `gh api --input` или `gh pr review --body-file`, не перекодируя его.\n- В PowerShell не используй `Get-Content`/`Set-Content`/`Out-File`/`>` без `-Encoding UTF8` — они ломают кириллицу.\n\nПорядок:\n1. Получи дифф: gh pr diff {pr} --patch\n2. Изучи PRD/план фазы в docs/ и релевантные исходники и тесты.\n3. Проверь архитектуру, безопасность, производительность, обработку ошибок, тесты и соответствие PRD.\n4. Опубликуй отзыв: gh pr review {pr} --comment --body-file <file>\n   Если gh pr review недоступен — gh pr comment {pr} --body-file <file>.\n   В теле отзыва отдельной строкой укажи итог: RALPH_REVIEW_VERDICT: APPROVE (PR готов к мержу) или RALPH_REVIEW_VERDICT: CHANGES_REQUESTED (есть критические или важные замечания).\n5. В конце выведи отдельной строкой: REVIEW_POSTED: <url отзыва>."
+}
