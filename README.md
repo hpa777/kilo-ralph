@@ -14,9 +14,9 @@ issues заканчиваются — создаёт PR, прогоняет code
 
 `0.2.0` — версия синхронизирована с рабочим циклом проекта `iico-integration`: автоисправление
 замечаний code review, финальный merge-промпт, Telegram-уведомления, запасная модель ревью, проверка
-публикации отзыва и защита от циклов tool-call. Плагин и CLI пока содержат дублирующуюся логику;
-разбиение на общее ядро, команда `init` и полноценные интеграционные тесты запланированы в
-[PLAN.md](./PLAN.md).
+публикации отзыва и защита от циклов tool-call. Логика цикла вынесена в общее ядро `src/core/`;
+плагин (`src/index.ts`) и CLI (`src/cli.ts`) — тонкие входы поверх него. Команда `init`, `doctor`
+и полноценные интеграционные тесты запланированы в [PLAN.md](./PLAN.md).
 
 ## Требования
 
@@ -519,6 +519,8 @@ npm test
 npm run build
 ```
 
-Структура: `src/index.ts` (плагин), `src/cli.mjs` (CLI), `src/ralph-telegram.mjs` (общее ядро
-Telegram-уведомлений CLI), `templates/`, `skills/`, `commands/`, `test/`. План развития — в
-[PLAN.md](./PLAN.md).
+Структура: `src/index.ts` (тонкий вход плагина и inline-копия Telegram-форматтера), `src/cli.ts`
+(тонкий вход CLI), `src/core/*` (общее ядро: config, state, lock, prompt, git, github, kilo, loop,
+logger, types), `src/ralph-telegram.mjs` и `src/ralph-telegram.d.mts` (Telegram-уведомления CLI),
+`templates/`, `skills/`, `commands/`, `test/` (включая `test/core/*` без реальных `gh`/`kilo`).
+План развития — в [PLAN.md](./PLAN.md).

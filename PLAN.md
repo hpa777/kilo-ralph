@@ -125,15 +125,15 @@ test/
 
 Оценка: 0.5 дня.
 
-### Фаза 1. Общее ядро
+### Фаза 1. Общее ядро — сделано
 
-- [ ] Вынести `runLoop`, `runStep`, `readConfig`, `readState`, `ensureBranch`, `resolveMilestone`,
+- [x] Вынести `runLoop`, `runStep`, `readConfig`, `readState`, `ensureBranch`, `resolveMilestone`,
       `listIssues`, `closeIssue`, `runKilo` в `src/core/*`.
-- [ ] Сделать `src/index.ts` тонким входом плагина.
-- [ ] Переписать CLI на TypeScript (`src/cli.ts`) поверх `core/loop`.
-- [ ] Убрать дублирование и расхождения поведения плагина/CLI.
-- [ ] Добавить инъекцию зависимостей для `execFile`, `spawn`, `Date`, логгера.
-- [ ] Сохранить обратную совместимость конфига и state.
+- [x] Сделать `src/index.ts` тонким входом плагина.
+- [x] Переписать CLI на TypeScript (`src/cli.ts`) поверх `core/loop`.
+- [x] Убрать дублирование и расхождения поведения плагина/CLI.
+- [x] Добавить инъекцию зависимостей для `execFile`, `spawn`, `Date`, логгера.
+- [x] Сохранить обратную совместимость конфига и state.
 
 Критерий готовности: плагин и CLI используют один и тот же код цикла; тесты покрывают `runStep` без
 реальных `gh` и `kilo`.
