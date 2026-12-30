@@ -1,8 +1,9 @@
 import { homedir } from "node:os"
 import type { Plugin } from "@kilocode/plugin"
-import { readConfig } from "./core/config.js"
+import { loadConfig } from "./core/config.js"
 import { createLogger } from "./core/logger.js"
 import { createRuntime } from "./core/loop.js"
+import { resolveStateDir } from "./core/state.js"
 
 export const TELEGRAM_EVENT_NAMES = [
   "start",
@@ -283,7 +284,13 @@ const Ralph: Plugin = async ({ client, directory }) => ({
     if (process.env.KILO_RALPH_CHILD === "1") return
     if (running.has(directory)) return
 
-    const config = readConfig(directory, process.env)
+    const home = homedir()
+    const loaded = loadConfig(directory, process.env, { homeDir: home })
+    if (loaded.status === "invalid") {
+      console.error(`[ralph] ${loaded.file}: ${loaded.errors.join("; ")}`)
+      return
+    }
+    const config = loaded.status === "ok" ? loaded.config : null
     if (!config?.active) return
 
     try {
@@ -297,13 +304,13 @@ const Ralph: Plugin = async ({ client, directory }) => ({
     }
 
     running.add(directory)
-    const logger = createLogger({ directory })
+    const logger = createLogger({ directory, stateDir: resolveStateDir(directory, config) })
     const runtime = createRuntime({
       directory,
       env: process.env,
       logger,
       platform: process.platform,
-      homeDir: homedir(),
+      homeDir: home,
       pid: process.pid,
       now: () => new Date(),
       notifierFactory: ({ getConfig, state, saveState, log }) =>

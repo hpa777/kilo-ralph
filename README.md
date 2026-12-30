@@ -161,17 +161,29 @@ npx kilo-ralph --dry-run --dir .
 
 ## Конфиг
 
-Файл: `.agents/ralph.config.json` (fallback: `.claude/ralph.config.json`). Путь можно переопределить
-переменной `KILO_RALPH_CONFIG`.
+Порядок поиска конфига:
+
+1. `KILO_RALPH_CONFIG` (относительный путь разрешается от каталога проекта);
+2. `.agents/ralph.config.json`;
+3. `.claude/ralph.config.json` (legacy);
+4. `~/.config/kilo/ralph.defaults.json` — только безопасные defaults: ключи `active`, `prompt`,
+   `propmt`, `milestone`, `branch`, `phases` из него игнорируются.
+
+Глобальные defaults подмешиваются под проектный конфиг (проектные значения приоритетнее). Перед стартом
+конфиг валидируется: неизвестные ключи выводят предупреждение, неверные типы останавливают цикл с
+понятной ошибкой.
 
 | Ключ | Тип | По умолчанию | Описание |
 |---|---|---|---|
+| `configVersion` | number | `1` | Версия схемы конфига. Версии новее поддерживаемой отклоняются. |
+| `stateDir` | string | `.agents` | Каталог состояния (state, lock, log). Путь относительно проекта или абсолютный. |
+| `baseBranch` | string | `main` | Базовая ветка для PR и подстановки `{baseBranch}` в промптах. |
 | `active` | boolean | `false` | Главный выключатель. Перечитывается перед каждым шагом: `false` останавливает цикл после текущего `kilo run`. |
 | `milestone` | string | — | Milestone: название, номер (`"4"`) или URL (`https://github.com/<owner>/<repo>/milestone/4`). Плагин сам разрешает номер/URL в название. Обязателен, если не задан `phases`. |
 | `branch` | string | — | Ветка, из которой создаётся PR. Если пустая — PR и ревью пропускаются, фаза просто завершается. |
 | `phases` | array | — | Список фаз `[{ "milestone": "...", "branch": "...", "fixEnabled": true, "finalizeEnabled": true }]`. Если задан, верхнеуровневые `milestone`/`branch` игнорируются. `fixEnabled`/`finalizeEnabled` у фазы переопределяют глобальные настройки. |
-| `prompt` | string | — | Промпт для работы над issue. Поддерживает `{milestone}`, `{branch}`, `{issue}` (номер) и `{title}` (заголовок). Устаревший alias: `propmt`. |
-| `prPrompt` | string | `Создай PR из ветки {branch} в main с названием 'feat: {milestone}'. …` | Промпт для создания PR по завершении фазы. Поддерживает те же подстановки. |
+| `prompt` | string | — | Промпт для работы над issue. Поддерживает `{milestone}`, `{branch}`, `{baseBranch}`, `{issue}` (номер) и `{title}` (заголовок). Устаревший alias: `propmt`. |
+| `prPrompt` | string | `Создай PR из ветки {branch} в {baseBranch} с названием 'feat: {milestone}'. …` | Промпт для создания PR по завершении фазы. Поддерживает те же подстановки. |
 | `reviewPrompt` | string | встроенный промпт code review с требованием UTF-8 | Промпт для code review PR. Дополнительно поддерживает `{pr}` (номер) и `{url}` (ссылка на PR). |
 | `model` | string | модель Kilo по умолчанию | Модель для работы над issue (`provider/model`). Пустое значение = не передавать `--model`. |
 | `reviewModel` | string | значение `model` | Модель для создания PR и code review. Используйте модель/провайдер, который не теряет thinking-блоки между шагами. |
@@ -414,7 +426,9 @@ tool-call’е. Для ревью выбирайте проверенную мо
    - сессия верхнеуровневая (не subagent, у неё нет `parentID`);
    - в проекте есть активный `ralph.config.json`.
 3. Захватывается `.agents/ralph.lock` (по PID процесса Kilo), чтобы два цикла не пошли параллельно.
-4. Цикл:
+4. Preflight до первого шага: `git --version`, `gh --version`, `gh auth status`, поиск `kilo`
+   (`KILO_BIN` → `PATH` → расширения VS Code / Insiders / VSCode Server).
+5. Цикл:
    - перечитывает конфиг (kill switch);
    - при `switchBranch: true` переключается на `branch` (создаёт ветку, если её нет; при грязном
      рабочем дереве останавливается);
@@ -429,7 +443,7 @@ tool-call’е. Для ревью выбирайте проверенную мо
    - при `finalizeEnabled: true` и последнем вердикте `APPROVE` запускает финальный промпт: мелкие
      правки, merge PR, возврат на `main` и `pull`; без подтверждённого merge фаза не переключается;
    - повторяет до `maxSteps`, `maxIterations` или `active: false`.
-5. Lock снимается. Следующий `session.idle` снова запустит цикл, если `active: true`.
+6. Lock снимается. Следующий `session.idle` снова запустит цикл, если `active: true`.
 
 Защита от рекурсии:
 
@@ -441,7 +455,7 @@ tool-call’е. Для ревью выбирайте проверенную мо
 
 | Переменная | Назначение |
 |---|---|
-| `KILO_BIN` | Путь к исполняемому файлу `kilo`. По умолчанию ищется в `PATH`, затем в расширении VS Code (`~/.vscode/extensions/kilocode.kilo-code-*/bin/kilo[.exe]`). |
+| `KILO_BIN` | Путь к исполняемому файлу `kilo`. По умолчанию ищется в `PATH` (на Windows также `kilo.cmd`/`kilo.bat`/`kilo.exe`), затем в расширениях VS Code / Insiders / VSCode Server (`~/.vscode*/extensions/kilocode.kilo-code-*/bin/kilo[.exe]`). |
 | `KILO_RALPH_CONFIG` | Путь к альтернативному конфигу (удобно для тестов). |
 | `KILO_RALPH_CHILD` | Служебная. Выставляется дочерним `kilo run`, отключает плагин в них. |
 | `KILO_RALPH_ROOT` | Не используется плагином; оставлено для совместимости со старой версией. |

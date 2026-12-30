@@ -6,6 +6,7 @@ export type { Logger } from "./types.js"
 
 export type LoggerOptions = {
   directory: string
+  stateDir?: string
   now?: () => Date
   writeLine?: (line: string) => void
   writeRaw?: (text: string) => void
@@ -13,8 +14,8 @@ export type LoggerOptions = {
 
 export function createLogger(options: LoggerOptions): Logger {
   const now = options.now ?? (() => new Date())
-  const file = logFile(options.directory)
-  const dir = stateDir(options.directory)
+  const dir = options.stateDir ?? stateDir(options.directory)
+  const file = logFile(options.directory, dir)
 
   function append(text: string): void {
     try {

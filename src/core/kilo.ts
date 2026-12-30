@@ -104,7 +104,8 @@ export function createKilo(options: KiloOptions): Kilo {
     if (cachedKiloBin) return cachedKiloBin
     if (env.KILO_BIN) return (cachedKiloBin = env.KILO_BIN)
 
-    const probes = platform === "win32" ? ["kilo", "kilo.cmd"] : ["kilo"]
+    const probes =
+      platform === "win32" ? ["kilo", "kilo.cmd", "kilo.bat", "kilo.exe"] : ["kilo"]
     for (const probe of probes) {
       try {
         await execFile(probe, ["--version"], { timeout: 10000 })
@@ -117,6 +118,8 @@ export function createKilo(options: KiloOptions): Kilo {
     const roots = [
       join(homeDir, ".vscode", "extensions"),
       join(homeDir, ".vscode-insiders", "extensions"),
+      join(homeDir, ".vscode-server", "extensions"),
+      join(homeDir, ".vscode-server-insiders", "extensions"),
     ]
     const binary = platform === "win32" ? "kilo.exe" : "kilo"
     const candidates: string[] = []

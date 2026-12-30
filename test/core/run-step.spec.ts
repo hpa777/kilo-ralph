@@ -42,6 +42,7 @@ const approveFeedback = (): Feedback => ({
 
 function initial(overrides: Partial<State> = {}): State {
   return {
+    version: 1,
     count: 0,
     phaseIndex: 0,
     fixAttempts: 0,
@@ -288,6 +289,7 @@ describe("runStep", () => {
       },
     ])
     expect(state).toEqual({
+      version: 1,
       count: 0,
       phaseIndex: 1,
       fixAttempts: 0,

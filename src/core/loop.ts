@@ -31,8 +31,9 @@ import {
   DEFAULT_REVIEW_PROMPT,
   renderPrompt,
 } from "./prompt.js"
-import { createStateStore, lockFile, type StateStore } from "./state.js"
-import { readConfig as readConfigFromDirectory } from "./config.js"
+import { createStateStore, lockFile, resolveStateDir, type StateStore } from "./state.js"
+import { ConfigError, loadConfig } from "./config.js"
+import { runPreflight } from "./preflight.js"
 import type {
   Config,
   ExecFile,
@@ -105,7 +106,9 @@ async function ensurePr(
 
   logger.log(`Создаём PR для ветки ${branch}...`)
   await kilo.runKilo(
-    renderPrompt(config.prPrompt ?? DEFAULT_PR_PROMPT, phase),
+    renderPrompt(config.prPrompt ?? DEFAULT_PR_PROMPT, phase, undefined, {
+      baseBranch: config.baseBranch,
+    }),
     config,
     config.reviewModel ?? config.model,
   )
@@ -358,9 +361,12 @@ async function runFinalize(
     )
   }
 
+  const baseBranch = config.baseBranch ?? "main"
   const currentBranch = await git.currentBranch()
-  if (currentBranch !== "main") {
-    throw new Error(`после финального промпта текущая ветка ${currentBranch}, ожидалась main`)
+  if (currentBranch !== baseBranch) {
+    throw new Error(
+      `после финального промпта текущая ветка ${currentBranch}, ожидалась ${baseBranch}`,
+    )
   }
 
   const dirty = await git.status()
@@ -368,7 +374,7 @@ async function runFinalize(
     throw new Error(`после финального промпта остались незакоммиченные изменения:\n${dirty}`)
   }
 
-  logger.log(`✅ PR #${pr.number} смержен, локальный main обновлён.`)
+  logger.log(`✅ PR #${pr.number} смержен, локальный ${baseBranch} обновлён.`)
 }
 
 export async function runStep(
@@ -495,6 +501,7 @@ export type RuntimeOptions = {
   git?: Git
   github?: GitHub
   kilo?: Kilo
+  skipPreflight?: boolean
 }
 
 export type RunLoopOptions = {
@@ -510,6 +517,7 @@ export type Runtime = {
     template: string,
     phase: Phase,
     issue?: { number: number; title?: string },
+    options?: { baseBranch?: string },
   ) => string
   runLoop: (options?: RunLoopOptions) => Promise<RunLoopResult>
 }
@@ -547,15 +555,6 @@ export function createRuntime(options: RuntimeOptions): Runtime {
   const now = options.now ?? (() => new Date())
   const execFileAdapter = options.execFile ?? nodeExecFile
   const spawnAdapter = options.spawn ?? nodeSpawn
-  const stateStore = options.stateStore ?? createStateStore(directory)
-  const lock =
-    options.lock ??
-    createLock({
-      file: lockFile(directory),
-      pid: options.pid,
-      now,
-      isProcessAlive: options.isProcessAlive,
-    })
   const git = options.git ?? createGit(directory, execFileAdapter)
   const github = options.github ?? createGitHub(directory, execFileAdapter, logger)
   const kilo =
@@ -572,28 +571,65 @@ export function createRuntime(options: RuntimeOptions): Runtime {
       exists: options.exists,
     })
   const notifierFactory = options.notifierFactory ?? noopNotifierFactory
-  const readConfig = () => readConfigFromDirectory(directory, env)
+  const loggedWarnings = new Set<string>()
+  const stateStores = new Map<string, StateStore>()
+
+  function loadConfigResult() {
+    return loadConfig(directory, env, { homeDir: options.homeDir })
+  }
+
+  function loadCurrentConfig(): Config | null {
+    const loaded = loadConfigResult()
+    if (loaded.status === "missing") return null
+    if (loaded.status === "invalid") throw new ConfigError(loaded.errors, loaded.file)
+    for (const warning of loaded.warnings) {
+      if (loggedWarnings.has(warning)) continue
+      loggedWarnings.add(warning)
+      logger.log(`⚠️ ${warning}`)
+    }
+    return loaded.config
+  }
+
+  function stateStoreFor(config: Config | null): StateStore {
+    if (options.stateStore) return options.stateStore
+    const stateDirectory = resolveStateDir(directory, config)
+    let store = stateStores.get(stateDirectory)
+    if (!store) {
+      store = createStateStore(directory, config)
+      stateStores.set(stateDirectory, store)
+    }
+    return store
+  }
+
+  function readConfig(): Config | null {
+    try {
+      return loadCurrentConfig()
+    } catch {
+      return null
+    }
+  }
 
   async function runLoop(loopOptions: RunLoopOptions = {}): Promise<RunLoopResult> {
     const resetProgress = loopOptions.resetProgress === true
-    let config = readConfig()
+    let config = loadCurrentConfig()
     if (!config?.active) return { status: "inactive" }
+
+    const stateStore = stateStoreFor(config)
+    const stateDirectory = resolveStateDir(directory, config)
+    const lock =
+      options.lock ??
+      createLock({
+        file: lockFile(directory, stateDirectory),
+        pid: options.pid,
+        now,
+        isProcessAlive: options.isProcessAlive,
+      })
 
     if (!lock.acquire()) {
       return { status: "locked", pid: lock.info()?.pid ?? null }
     }
 
     const state = stateStore.read()
-    if (resetProgress) {
-      const telegramSent = state.telegramSent
-      state.count = 0
-      state.phaseIndex = 0
-      state.fixAttempts = 0
-      state.fixPendingReview = false
-      state.telegramSent = telegramSent
-      stateStore.save(state)
-    }
-
     const notifier = notifierFactory({
       getConfig: () => config,
       state,
@@ -604,6 +640,27 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     const project = basename(directory)
 
     try {
+      if (options.skipPreflight !== true) {
+        const preflight = await runPreflight({
+          directory,
+          execFile: execFileAdapter,
+          kilo,
+        })
+        if (!preflight.ok) {
+          throw new Error(`Проверка окружения не пройдена:\n- ${preflight.failures.join("\n- ")}`)
+        }
+      }
+
+      if (resetProgress) {
+        const telegramSent = state.telegramSent
+        state.count = 0
+        state.phaseIndex = 0
+        state.fixAttempts = 0
+        state.fixPendingReview = false
+        state.telegramSent = telegramSent
+        stateStore.save(state)
+      }
+
       const startPhase = currentPhase(config, state)
       await notifier.notify("start", {
         project,
@@ -630,7 +687,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
       }
       const maxSteps = config.maxSteps ?? 100
       for (let step = 0; step < maxSteps; step++) {
-        const fresh = readConfig()
+        const fresh = loadCurrentConfig()
         if (!fresh?.active) {
           logger.log("ralph: остановлено, active=false")
           await notifier.notify("stop", { project, phase: state.phaseIndex + 1 })
@@ -660,9 +717,18 @@ export function createRuntime(options: RuntimeOptions): Runtime {
 
   return {
     readConfig,
-    readState: () => stateStore.read(),
+    readState: () => {
+      let config: Config | null = null
+      try {
+        config = loadCurrentConfig()
+      } catch {
+        config = null
+      }
+      return stateStoreFor(config).read()
+    },
     resolveMilestone: (raw) => github.resolveMilestone(raw),
-    renderPrompt: (template, phase, issue) => renderPrompt(template, phase, issue),
+    renderPrompt: (template, phase, issue, promptOptions) =>
+      renderPrompt(template, phase, issue, promptOptions),
     runLoop,
   }
 }

@@ -161,6 +161,40 @@ describe("resolveKilo", () => {
     await expect(kilo.resolveKilo()).resolves.toBe(expected)
   })
 
+  it("finds kilo in VS Code Server extensions", async () => {
+    const home = "/home/dev"
+    const serverRoot = join(home, ".vscode-server", "extensions")
+    const expected = join(serverRoot, "kilocode.kilo-code-3.1.0", "bin", "kilo")
+    const { kilo } = makeKilo({
+      homeDir: home,
+      execFile: async () => {
+        throw new Error("not on PATH")
+      },
+      readDir: (path) => {
+        if (path === serverRoot) return ["kilocode.kilo-code-3.1.0"]
+        throw new Error("missing")
+      },
+      exists: (path) => path === expected,
+    })
+
+    await expect(kilo.resolveKilo()).resolves.toBe(expected)
+  })
+
+  it("probes kilo.bat and kilo.exe on Windows PATH", async () => {
+    const probed: string[] = []
+    const { kilo } = makeKilo({
+      platform: "win32",
+      execFile: async (command) => {
+        probed.push(command)
+        if (command === "kilo.bat") return "1.2.3"
+        throw new Error("not found")
+      },
+    })
+
+    await expect(kilo.resolveKilo()).resolves.toBe("kilo.bat")
+    expect(probed).toEqual(["kilo", "kilo.cmd", "kilo.bat"])
+  })
+
   it("returns null when kilo cannot be found", async () => {
     const { kilo } = makeKilo({
       execFile: async () => {

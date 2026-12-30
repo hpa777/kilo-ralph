@@ -6,7 +6,10 @@ export type Phase = {
 }
 
 export type Config = {
+  configVersion?: number
   active?: boolean
+  stateDir?: string
+  baseBranch?: string
   telegramEnabled?: boolean
   telegramEvents?: string[]
   milestone?: string
@@ -39,6 +42,7 @@ export type Config = {
 }
 
 export type State = {
+  version: number
   count: number
   phaseIndex: number
   fixAttempts: number

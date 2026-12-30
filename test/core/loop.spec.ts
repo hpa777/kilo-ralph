@@ -26,6 +26,7 @@ function withConfig(config: Config): { dir: string; cleanup: () => void } {
 
 function baseState(overrides: Partial<State> = {}): State {
   return {
+    version: 1,
     count: 0,
     phaseIndex: 0,
     fixAttempts: 0,
@@ -137,6 +138,7 @@ function makeRuntime(
     github: makeGitHubStub(),
     kilo: makeKiloStub(),
     stateStore,
+    skipPreflight: true,
     ...overrides,
   }
   return createRuntime(options)
@@ -221,6 +223,7 @@ describe("runLoop", () => {
       })
 
       expect(saved[0]).toEqual({
+        version: 1,
         count: 0,
         phaseIndex: 0,
         fixAttempts: 0,
@@ -275,6 +278,7 @@ describe("runLoop", () => {
 
       expect(saved).toHaveLength(0)
       expect(store.read()).toEqual({
+        version: 1,
         count: 3,
         phaseIndex: 1,
         fixAttempts: 1,
@@ -314,6 +318,38 @@ describe("runLoop", () => {
       const errorNotify = notifies.find((entry) => entry.event === "error")
       expect(errorNotify?.data.reason).toBe("boom")
       expect(errorNotify?.data.phase).toBe(1)
+    } finally {
+      temp.cleanup()
+    }
+  })
+
+  it("fails the loop with a clear error when preflight checks fail", async () => {
+    const temp = withConfig({
+      active: true,
+      phases: [{ milestone: "MVP" }],
+      prompt: "p",
+    })
+    try {
+      const { lock, events } = makeLockStub()
+      const { store } = makeStateStore(baseState())
+      const { notifies, factory } = makeNotifierFactory()
+      const runtime = makeRuntime(temp.dir, {
+        lock,
+        stateStore: store,
+        notifierFactory: factory,
+        skipPreflight: false,
+        execFile: async (command, args) => {
+          if (command === "gh" && args[0] === "auth") throw new Error("not logged in")
+          return ""
+        },
+      })
+
+      await expect(runtime.runLoop({ resetProgress: false })).rejects.toThrow(
+        /Проверка окружения не пройдена/,
+      )
+      expect(events).toEqual(["acquire", "release"])
+      expect(notifies.map((entry) => entry.event)).toEqual(["error"])
+      expect(String(notifies[0].data.reason)).toContain("gh auth login")
     } finally {
       temp.cleanup()
     }

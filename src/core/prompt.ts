@@ -1,10 +1,12 @@
 import type { Config, Phase } from "./types.js"
 
+export const DEFAULT_BASE_BRANCH = "main"
+
 export const DEFAULT_PR_PROMPT =
-  "Создай PR из ветки {branch} в main с названием 'feat: {milestone}'. Если PR для этой ветки уже открыт, не создавай дубликат — сообщи его номер и URL."
+  "Создай PR из ветки {branch} в {baseBranch} с названием 'feat: {milestone}'. Если PR для этой ветки уже открыт, не создавай дубликат — сообщи его номер и URL."
 
 export const DEFAULT_REVIEW_PROMPT = [
-  "Проведи code review PR #{pr} ({url}) из ветки {branch} в main.",
+  "Проведи code review PR #{pr} ({url}) из ветки {branch} в {baseBranch}.",
   "",
   "Ограничения:",
   "- Только чтение и публикация отзыва: не меняй файлы, не коммить и не пуш.",
@@ -28,7 +30,7 @@ export const DEFAULT_REVIEW_PROMPT = [
 ].join("\n")
 
 export const DEFAULT_FIX_PROMPT = [
-  "В PR #{pr} ({url}) из ветки {branch} в main опубликовано code review с замечаниями.",
+  "В PR #{pr} ({url}) из ветки {branch} в {baseBranch} опубликовано code review с замечаниями.",
   "Исправь замечания из последнего отзыва — это попытка {iteration} из {maxIterations}.",
   "",
   "Ограничения:",
@@ -55,16 +57,22 @@ export const DEFAULT_FINALIZE_PROMPT = [
 
 export const DEFAULT_FIX_MAX_ITERATIONS = 3
 
+export type RenderPromptOptions = {
+  baseBranch?: string
+}
+
 export function renderPrompt(
   template: string,
   phase: Phase,
   issue?: { number: number; title?: string },
+  options: RenderPromptOptions = {},
 ): string {
   return template
     .replace(/\{milestone\}/g, () => phase.milestone ?? "")
     .replace(/\{branch\}/g, () => phase.branch ?? "")
     .replace(/\{issue\}/g, () => (issue ? String(issue.number) : ""))
     .replace(/\{title\}/g, () => issue?.title ?? "")
+    .replace(/\{baseBranch\}/g, () => options.baseBranch ?? DEFAULT_BASE_BRANCH)
 }
 
 export function buildReviewPrompt(
@@ -72,7 +80,9 @@ export function buildReviewPrompt(
   pr: { number: number; url: string },
   phase: Phase,
 ): string {
-  return renderPrompt(config.reviewPrompt ?? DEFAULT_REVIEW_PROMPT, phase)
+  return renderPrompt(config.reviewPrompt ?? DEFAULT_REVIEW_PROMPT, phase, undefined, {
+    baseBranch: config.baseBranch,
+  })
     .replace(/\{pr\}/g, () => String(pr.number))
     .replace(/\{url\}/g, () => pr.url)
 }
@@ -84,7 +94,9 @@ export function buildFixPrompt(
   iteration: number,
 ): string {
   const maxIterations = config.fixMaxIterations ?? DEFAULT_FIX_MAX_ITERATIONS
-  return renderPrompt(config.fixPrompt ?? DEFAULT_FIX_PROMPT, phase)
+  return renderPrompt(config.fixPrompt ?? DEFAULT_FIX_PROMPT, phase, undefined, {
+    baseBranch: config.baseBranch,
+  })
     .replace(/\{pr\}/g, () => String(pr.number))
     .replace(/\{url\}/g, () => pr.url)
     .replace(/\{iteration\}/g, () => String(iteration))
@@ -96,7 +108,9 @@ export function buildFinalizePrompt(
   pr: { number: number; url: string },
   phase: Phase,
 ): string {
-  return renderPrompt(config.finalizePrompt ?? DEFAULT_FINALIZE_PROMPT, phase)
+  return renderPrompt(config.finalizePrompt ?? DEFAULT_FINALIZE_PROMPT, phase, undefined, {
+    baseBranch: config.baseBranch,
+  })
     .replace(/\{pr\}/g, () => String(pr.number))
     .replace(/\{url\}/g, () => pr.url)
 }

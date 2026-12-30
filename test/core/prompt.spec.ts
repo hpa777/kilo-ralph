@@ -26,6 +26,13 @@ describe("renderPrompt", () => {
     )
   })
 
+  it("substitutes baseBranch with main as the default", () => {
+    expect(renderPrompt("B={baseBranch}", { milestone: "M" })).toBe("B=main")
+    expect(
+      renderPrompt("B={baseBranch}", { milestone: "M" }, undefined, { baseBranch: "develop" }),
+    ).toBe("B=develop")
+  })
+
   it("uses empty strings for missing values", () => {
     expect(renderPrompt("M={milestone} B={branch} I={issue} T={title}", { milestone: "" })).toBe(
       "M= B= I= T=",
@@ -64,6 +71,15 @@ describe("prompt builders", () => {
       ),
     ).toBe("F 7 https://github.com/org/repo/pull/7 2/5 feat/mvp")
     expect(buildFixPrompt({}, pr, phase, 1)).toContain("это попытка 1 из 3")
+  })
+
+  it("uses baseBranch in review and fix prompts", () => {
+    expect(
+      buildReviewPrompt({ baseBranch: "develop" }, pr, phase),
+    ).toContain("из ветки feat/mvp в develop")
+    expect(buildFixPrompt({ baseBranch: "develop" }, pr, phase, 1)).toContain(
+      "из ветки feat/mvp в develop",
+    )
   })
 
   it("builds finalize prompt", () => {
