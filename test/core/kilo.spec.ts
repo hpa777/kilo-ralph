@@ -327,6 +327,77 @@ describe("runKilo", () => {
     expect(logs).toContain("⛔ kilo run остановлен: повторяющийся tool-call bash (4 раза)")
   })
 
+  it("logs JSON event fallbacks for descriptions, empty text and named errors", async () => {
+    const longText = "x".repeat(600)
+    const events = [
+      { type: "tool_use", part: { tool: "edit", state: { input: { description: "change file" } } } },
+      { type: "tool_use", part: { tool: "read", state: { input: {} } } },
+      { type: "text", part: { text: "" } },
+      { type: "text", part: { text: longText } },
+      { type: "error", error: { name: "ProviderError" } },
+      { type: "error", error: {} },
+      { type: "other", part: {} },
+    ]
+    const { spawn } = makeSpawn((child) => {
+      for (const event of events) child.stdout?.write(`${JSON.stringify(event)}\n`)
+    })
+    const { kilo, logs } = makeKilo({ env: { KILO_BIN: "/bin/kilo" }, spawn })
+
+    await kilo.runKilo("prompt", {}, undefined, { json: true })
+
+    expect(logs).toContain("  🔧 edit: change file")
+    expect(logs).toContain("  🔧 read: {}")
+    expect(logs).toContain(`  💬 ${"x".repeat(500)}...`)
+    expect(logs).toContain("  💥 ProviderError")
+    expect(logs.some((line) => line.startsWith("  💥 {"))).toBe(true)
+  })
+
+  it("aborts a stalled run on timeout", async () => {
+    const spawn: SpawnFn = () => {
+      const child = new FakeChild()
+      return child as unknown as ChildProcessLike
+    }
+    const { kilo, logs } = makeKilo({ env: { KILO_BIN: "/bin/kilo" }, spawn })
+
+    await expect(
+      kilo.runKilo("prompt", {}, undefined, { timeoutMs: 20 }),
+    ).rejects.toThrow("kilo run остановлен: превышен таймаут")
+    expect(logs.some((line) => line.includes("превышен таймаут"))).toBe(true)
+  })
+
+  it("kills the child process tree on Windows timeout", async () => {
+    const calls: string[] = []
+    const spawn: SpawnFn = (command, args) => {
+      calls.push(`${command} ${args.join(" ")}`)
+      const child = new FakeChild()
+      return child as unknown as ChildProcessLike
+    }
+    const { kilo } = makeKilo({
+      platform: "win32",
+      env: { KILO_BIN: "C:\\tools\\kilo.exe" },
+      spawn,
+    })
+
+    await expect(
+      kilo.runKilo("prompt", {}, undefined, { timeoutMs: 20 }),
+    ).rejects.toThrow("превышен таймаут")
+    expect(calls.some((call) => call.startsWith("taskkill /pid 4321 /T /F"))).toBe(true)
+  })
+
+  it("applies the default repeated tool-call limit", async () => {
+    const event = { type: "tool_use", part: { tool: "bash", state: { input: { command: "ls" } } } }
+    const { spawn } = makeSpawn((child) => {
+      for (let index = 0; index < 4; index++) {
+        child.stdout?.write(`${JSON.stringify(event)}\n`)
+      }
+    })
+    const { kilo } = makeKilo({ env: { KILO_BIN: "/bin/kilo" }, spawn })
+
+    await expect(
+      kilo.runKilo("prompt", {}, undefined, { json: true, detectLoop: true }),
+    ).rejects.toThrow("повторяющийся tool-call bash (4 раза)")
+  })
+
   it("rejects when the binary is missing", async () => {
     const { kilo } = makeKilo({
       execFile: async () => {

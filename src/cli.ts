@@ -224,9 +224,12 @@ async function runLoopCommand(args: string[]): Promise<void> {
   if (loaded.status === "invalid") {
     fail(`ошибка конфигурации ${loaded.file}:\n- ${loaded.errors.join("\n- ")}`, EXIT_USAGE)
   }
-  for (const warning of loaded.warnings) logger.log(`⚠️ ${warning}`)
+  const logWarnings = (): void => {
+    for (const warning of loaded.warnings) logger.log(`⚠️ ${warning}`)
+  }
   if (!config) fail("не удалось прочитать ralph.config.json", EXIT_USAGE)
   if (!config.active) {
+    logWarnings()
     fail('цикл выключен: поставьте "active": true в .agents/ralph.config.json', EXIT_INACTIVE)
   }
 

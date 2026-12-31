@@ -121,6 +121,7 @@ export type NotifierFactory = (options: NotifierFactoryOptions) => Notifier
 export type ExecFileOptions = {
   cwd?: string
   timeout?: number
+  env?: NodeJS.ProcessEnv
 }
 
 export type ExecFile = (

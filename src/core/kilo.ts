@@ -1,7 +1,10 @@
 import { existsSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
+import { quoteForShell, resolveExecutable } from "./exec.js"
 import type { Config, ExecFile, Logger } from "./types.js"
+
+export { quoteForShell }
 
 export const DEFAULT_MAX_REPEATED_TOOL_CALLS = 4
 export const DEFAULT_KILO_RUN_TIMEOUT_MS = 60 * 60 * 1000
@@ -56,10 +59,6 @@ export type KiloOptions = {
   exists?: (path: string) => boolean
 }
 
-export function quoteForShell(arg: string): string {
-  return /[\s"&|<>^]/.test(arg) ? `"${arg.replaceAll('"', '""')}"` : arg
-}
-
 function versionOf(directory: string): number {
   const match = directory.match(/kilo-code-(\d+)\.(\d+)\.(\d+)/)
   if (!match) return 0
@@ -109,8 +108,8 @@ export function createKilo(options: KiloOptions): Kilo {
       platform === "win32" ? ["kilo", "kilo.cmd", "kilo.bat", "kilo.exe"] : ["kilo"]
     for (const probe of probes) {
       try {
-        await execFile(probe, ["--version"], { timeout: 10000 })
-        return (cachedKiloBin = probe)
+        await execFile(probe, ["--version"], { timeout: 10000, env })
+        return (cachedKiloBin = resolveExecutable(probe, env, platform).command)
       } catch {
         // not on PATH, try the next name
       }

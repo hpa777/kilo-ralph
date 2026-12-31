@@ -19,6 +19,7 @@ import {
   type Kilo,
   type SpawnFn,
 } from "./kilo.js"
+import { quoteForShell, resolveExecutable } from "./exec.js"
 import { createLock, type Lock } from "./lock.js"
 import {
   buildFinalizePrompt,
@@ -456,6 +457,14 @@ export async function runStep(
 
     const runOptions = config.runTimeoutMs ? { timeoutMs: config.runTimeoutMs } : undefined
     await kilo.runKilo(renderPrompt(template, phase, next), config, config.model, runOptions)
+    if (config.switchBranch !== false && phase.branch) {
+      const current = await git.currentBranch()
+      if (current !== phase.branch) {
+        throw new Error(
+          `сессия по issue #${next.number} переключила ветку: ожидалась ${phase.branch}, текущая ${current}`,
+        )
+      }
+    }
     state.count++
     saveState()
 
@@ -580,15 +589,24 @@ export type Runtime = {
 
 export const nodeExecFile: ExecFile = (command, args, options = {}) =>
   new Promise((resolve, reject) => {
+    const env = options.env ?? process.env
+    const resolved = resolveExecutable(command, env)
+    const useShell = resolved.shell
+    const execCommand = useShell
+      ? [resolved.command, ...args].map(quoteForShell).join(" ")
+      : resolved.command
+    const execArgs = useShell ? [] : args
     execFile(
-      command,
-      args,
+      execCommand,
+      execArgs,
       {
         cwd: options.cwd,
         timeout: options.timeout,
         encoding: "utf8",
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
+        shell: useShell,
+        env,
       },
       (error, stdout, stderr) => {
         if (error) reject(new Error(`${command}: ${error.message}${stderr ? `\n${stderr}` : ""}`))

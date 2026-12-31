@@ -191,13 +191,13 @@ test/
 
 ### Фаза 5. Тесты
 
-- [ ] Unit: config, prompt, state, lock, milestone, выбор следующей issue.
-- [ ] Integration: временный git-репозиторий + фейковые `gh` и `kilo` в `PATH`.
-- [ ] Сценарии: успешная итерация, `kilo run` с ошибкой, пустой milestone, лимит итераций,
+- [x] Unit: config, prompt, state, lock, milestone, выбор следующей issue.
+- [x] Integration: временный git-репозиторий + фейковые `gh` и `kilo` в `PATH`.
+- [x] Сценарии: успешная итерация, `kilo run` с ошибкой, пустой milestone, лимит итераций,
       грязное дерево, stale lock, существующий PR.
-- [ ] E2E вручную: один реальный проект, `--dry-run`, затем одна issue.
-- [ ] CI: Node 20 и 22, Ubuntu и Windows.
-- [ ] Покрытие ключевого ядра не ниже 80%.
+- [x] E2E вручную: один реальный проект, `--dry-run`, затем одна issue.
+- [x] CI: Node 20 и 22, Ubuntu и Windows.
+- [x] Покрытие ключевого ядра не ниже 80%.
 
 Критерий готовности: `npm run ci` зелёный на матрице ОС; регрессии ловятся без реального GitHub.
 

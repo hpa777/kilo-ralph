@@ -67,6 +67,7 @@ type HarnessOptions = {
   closed?: boolean
   ensureIssueClosed?: GitHub["ensureIssueClosed"]
   runKilo?: Kilo["runKilo"]
+  git?: Partial<Git>
 }
 
 function createHarness(options: HarnessOptions = {}) {
@@ -97,6 +98,7 @@ function createHarness(options: HarnessOptions = {}) {
     createBranch: async () => undefined,
     headSha: async () => head,
     remoteHeadSha: async () => options.remoteHeadSha ?? head,
+    ...options.git,
   }
 
   const github: GitHub = {
@@ -204,6 +206,39 @@ describe("runStep", () => {
     expect(harness.logs).toContain(
       "🔄 Фаза 1 — Итерация 1/10 — Issue #5: Add webhooks",
     )
+  })
+
+  it("skips pending issues and selects the next remaining issue", async () => {
+    const issues = [
+      { number: 5, title: "Five", url: "https://x/issues/5" },
+      { number: 8, title: "Eight", url: "https://x/issues/8" },
+      { number: 12, title: "Twelve", url: "https://x/issues/12" },
+    ]
+    const harness = createHarness({ issues, closed: true })
+    const config: Config = { prompt: "Work on {issue}", milestone: "MVP" }
+    const state = initial({
+      pendingIssues: [issues[0], issues[1]],
+    })
+    const context: { issue?: number; pr?: number } = {}
+
+    await expect(runStep(harness.services, config, state, context)).resolves.toBe("next")
+    expect(harness.runCalls).toHaveLength(1)
+    expect(harness.runCalls[0].prompt).toBe("Work on 12")
+    expect(context.issue).toBe(12)
+    expect(state.count).toBe(1)
+  })
+
+  it("prefers the first issue returned when the list has several", async () => {
+    const harness = createHarness({
+      issues: [
+        { number: 1, title: "First", url: "https://x/issues/1" },
+        { number: 2, title: "Second", url: "https://x/issues/2" },
+      ],
+    })
+    const config: Config = { prompt: "Work on {issue} {title}", milestone: "MVP" }
+
+    await expect(runStep(harness.services, config, initial(), {})).resolves.toBe("next")
+    expect(harness.runCalls[0].prompt).toBe("Work on 1 First")
   })
 
   it("passes runTimeoutMs to the issue kilo run", async () => {
@@ -378,6 +413,55 @@ describe("runStep", () => {
     expect(state.count).toBe(0)
     expect(harness.saved).toHaveLength(0)
     expect(harness.notifies).toHaveLength(0)
+  })
+
+  it("fails without spending an iteration when the issue session switches branches", async () => {
+    let branchCalls = 0
+    const harness = createHarness({
+      issues: [{ number: 5, title: "Add webhooks", url: "https://x/issues/5" }],
+      git: {
+        currentBranch: async () => {
+          branchCalls++
+          return branchCalls === 1 ? "feat/mvp" : "main"
+        },
+      },
+    })
+    const config: Config = {
+      prompt: "do {issue}",
+      milestone: "MVP",
+      branch: "feat/mvp",
+    }
+    const state = initial()
+
+    await expect(runStep(harness.services, config, state, {})).rejects.toThrow(
+      "сессия по issue #5 переключила ветку: ожидалась feat/mvp, текущая main",
+    )
+    expect(state.count).toBe(0)
+    expect(harness.saved).toHaveLength(0)
+    expect(harness.notifies).toHaveLength(0)
+  })
+
+  it("skips the branch check when switchBranch is false", async () => {
+    let branchCalls = 0
+    const harness = createHarness({
+      issues: [{ number: 5, title: "Add webhooks", url: "https://x/issues/5" }],
+      git: {
+        currentBranch: async () => {
+          branchCalls++
+          return branchCalls === 1 ? "feat/mvp" : "main"
+        },
+      },
+    })
+    const config: Config = {
+      prompt: "do {issue}",
+      milestone: "MVP",
+      branch: "feat/mvp",
+      switchBranch: false,
+    }
+    const state = initial()
+
+    await expect(runStep(harness.services, config, state, {})).resolves.toBe("next")
+    expect(state.count).toBe(1)
   })
 
   it("defers issue closure until the PR is merged with closeMode after-merge", async () => {

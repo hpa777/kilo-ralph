@@ -35,7 +35,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "ci": "npm run typecheck && npm test && npm run build",
+    "test:coverage": "vitest run --coverage",
+    "ci": "npm run typecheck && npm run test:coverage && npm run build",
     "prepublishOnly": "npm run ci"
   },
   "publishConfig": {
@@ -45,6 +46,7 @@
   "devDependencies": {
     "@kilocode/plugin": "^7.8.18",
     "@types/node": "^22.0.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "tsup": "^8.5.0",
     "typescript": "^5.9.0",
     "vitest": "^5.1.0"
